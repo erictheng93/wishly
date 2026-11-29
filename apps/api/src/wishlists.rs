@@ -950,16 +950,24 @@ async fn update(
             .execute(&mut *tx)
             .await?;
     }
-    if relief && m.contains_key("site_address") {
-        // 收件地址 = 據點地址：眾籌採購讀 shipping_addresses，兩邊要一致
-        sqlx::query("UPDATE shipping_addresses SET address_enc = $2 WHERE wishlist_id = $1")
-            .bind(id)
-            .bind(crate::sealed::seal(
-                w.site_address.as_deref().unwrap_or_default().as_bytes(),
-            ))
-            .execute(&mut *tx)
-            .await?;
-        if w.site_address != old_addr {
+    let (name_enc, phone_enc) = recipient_enc(m)?;
+    if relief && (m.contains_key("site_address") || name_enc.is_some() || phone_enc.is_some()) {
+        // 收件地址 = 據點地址：眾籌採購讀 shipping_addresses，兩邊要一致；收件人姓名 / 電話只更新有帶的欄位
+        sqlx::query(
+            "UPDATE shipping_addresses SET address_enc = COALESCE($2, address_enc),
+                    recipient_name_enc = COALESCE($3, recipient_name_enc), phone_enc = COALESCE($4, phone_enc)
+              WHERE wishlist_id = $1",
+        )
+        .bind(id)
+        .bind(
+            m.contains_key("site_address")
+                .then(|| crate::sealed::seal(w.site_address.as_deref().unwrap_or_default().as_bytes())),
+        )
+        .bind(name_enc.as_deref())
+        .bind(phone_enc.as_deref())
+        .execute(&mut *tx)
+        .await?;
+        if w.site_address != old_addr || name_enc.is_some() || phone_enc.is_some() {
             // 只記「有變更」，絕不記地址
             crate::orgs::audit_user(
                 &mut *tx,
@@ -1017,6 +1025,25 @@ async fn update(
     Ok(Json(load_owned(&st.pool, id, u.id).await?.json()))
 }
 
+/// 組織清單收件人姓名 / 電話（選填，帶了就加密；null 視為空值 422）。非 relief 的 NOT_APPLICABLE 由 apply_site_fields 擋在前面
+type Enc = Option<Vec<u8>>;
+fn recipient_enc(m: &Map<String, Value>) -> R<(Enc, Enc)> {
+    let one = |k: &str, min: usize, max: usize| -> R<Option<Vec<u8>>> {
+        let Some(v) = text(m, k, min, max)? else {
+            return Ok(None);
+        };
+        let v = v.ok_or_else(|| AppError::invalid(&format!("/{k}"), "REQUIRED", "不可為空"))?;
+        if k == "recipient_phone" {
+            check_phone(&v, "/recipient_phone")?;
+        }
+        Ok(Some(crate::sealed::seal(v.as_bytes())))
+    };
+    Ok((
+        one("recipient_name", 1, 50)?,
+        one("recipient_phone", 6, 20)?,
+    ))
+}
+
 /// relief 據點的 PATCH 欄位：type / visibility / org_id 不可改；site_status / site_address / event_id / permit_id 可改（非 relief 不接受）。
 async fn apply_site_fields(
     tx: &mut crate::points::Tx<'_>,
@@ -1024,7 +1051,14 @@ async fn apply_site_fields(
     w: &mut W,
     relief: bool,
 ) -> R<()> {
-    const SITE: [&str; 4] = ["site_status", "site_address", "event_id", "permit_id"];
+    const SITE: [&str; 6] = [
+        "site_status",
+        "site_address",
+        "event_id",
+        "permit_id",
+        "recipient_name",
+        "recipient_phone",
+    ];
     if !relief {
         return match SITE.iter().find(|k| m.contains_key(**k)) {
             Some(k) => Err(AppError::invalid(

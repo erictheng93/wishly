@@ -237,6 +237,8 @@
       "stSubmit": "Create site",
       "site": "Site",
       "siteAddr": "Drop-off address",
+      "rcptKeep": "Current: {name} / {phone}. Leave blank to keep.",
+      "rcptSave": "Save recipient",
       "siteStatusLabel": "Site status",
       "categoryLabel": "Category",
       "urgencyLabel": "Urgency",

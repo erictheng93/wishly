@@ -293,7 +293,7 @@ mutate 的 CHECK 定位用正則 `\bCONSTRAINT\s+name\s+CHECK\s*\(`（`mutate.py
 4. **測試**：比照 `tests/relief_items.rs` 的 `relief_crowdfund_funds_and_orders_to_site_address`，補一支公益清單版本：達標後 `purchase_orders.shipping_address_snapshot` 等於 `site_address`。
 
 已知限制（和救災據點相同）：
-- 收件人與電話建立後不能改：PUT 被擋，PATCH 只改地址。
+- 收件人與電話可經 `PATCH /wishlists/{id}` 的 `recipient_name`（1–50 字）/ `recipient_phone`（6–20 字）修改（選填，只更新有帶的欄位，與 `site_address` 同一句 UPDATE；PUT 仍被擋，個人清單帶這兩欄 422 `NOT_APPLICABLE`）。已建立的採購單快照不追改，只影響之後建立的採購單。
 - 暫停或結束不退 pledged，只有封存才退（`wishlists.rs:966-968`）。公益清單是長期清單，pledged 可能留到 `funding_deadline`。這兩點要寫進產品說明。
 
 ## 10. 順手修：relief PATCH `surprise_mode=true` 回 500（第一期）

@@ -237,6 +237,8 @@
       "stSubmit": "Buat lokasi",
       "site": "Lokasi",
       "siteAddr": "Alamat penerimaan",
+      "rcptKeep": "Saat ini: {name} / {phone}. Kosongkan jika tidak diubah.",
+      "rcptSave": "Simpan penerima",
       "siteStatusLabel": "Status lokasi",
       "categoryLabel": "Kategori",
       "urgencyLabel": "Tingkat urgensi",

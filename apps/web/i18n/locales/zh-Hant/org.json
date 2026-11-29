@@ -237,6 +237,8 @@
       "stSubmit": "建立據點",
       "site": "據點",
       "siteAddr": "收件地址",
+      "rcptKeep": "目前：{name}／{phone}。留空表示不修改。",
+      "rcptSave": "儲存收件人",
       "siteStatusLabel": "據點狀態",
       "categoryLabel": "物資類別",
       "urgencyLabel": "急迫程度",

@@ -60,6 +60,14 @@ test('公益清單：無許可組織建立 → 加品項 → 上線 → 訪客�
     await expect(p.getByText('清單狀態')).toBeVisible()
     await expect(p.getByText('據點狀態')).toHaveCount(0)
     await shot(p, 'general-edit.png')
+    // 收件人電話建立後可改：先看到舊遮罩值，改完重新整理看到新遮罩值（欄位留空 = 不修改姓名）
+    await expect(p.getByText('目前：王*明／0912***678')).toBeVisible()
+    await p.locator('input[name=recipient_phone]').fill('0922334455')
+    await shot(p, 'general-edit-recipient.png')
+    await Promise.all([p.waitForResponse(r => r.request().method() === 'PATCH' && r.ok()), p.getByRole('button', { name: '儲存收件人' }).click()])
+    await p.reload()
+    await expect(p.getByText('目前：王*明／0922***455')).toBeVisible()
+    if (process.env.SHOTS) { await p.setViewportSize({ width: 390, height: 844 }); await shot(p, 'general-edit-recipient-390.png'); await p.setViewportSize({ width: 1280, height: 900 }) }
     await p.getByRole('button', { name: '發佈並分享' }).click()
     const slug = (await p.locator('#c-share-input').inputValue()).split('/s/')[1]!
     await p.keyboard.press('Escape')
