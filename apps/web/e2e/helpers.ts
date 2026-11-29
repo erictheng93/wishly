@@ -5,6 +5,8 @@ import { API, E2E_DB, MAILPIT, WEB } from './support/env'
 import { psql } from './support/psql.mjs'
 
 export const PASSWORD = 'e2e-Passw0rd!'
+/** 每次執行不同的過去日期（10~1100 天前）：「相似事件」只看前後 7 天且最多 10 筆，用固定的今天會讓各 spec / project 的事件互相擠掉 */
+export const randomPastDate = () => new Date(Date.now() - (10 + Math.floor(Math.random() * 1090)) * 864e5).toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' })
 export const uid = () => randomBytes(5).toString('hex')
 export const newEmail = (tag = 'u') => `e2e-${tag}-${uid()}@example.com`
 
