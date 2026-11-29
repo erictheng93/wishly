@@ -116,8 +116,10 @@
       "heading": "Khám phá danh sách công khai",
       "type": {
         "wishlist": "Danh sách điều ước",
-        "relief": "Cứu trợ"
+        "relief": "Danh sách thiện nguyện"
       },
+      "typeAria": "Loại",
+      "all": "Tất cả",
       "empty": "Hiện chưa có danh sách công khai nào.",
       "itemCount": "{n} món",
       "by": " · bởi",

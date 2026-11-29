@@ -109,7 +109,7 @@ http.createServer(async (req, res) => {
   }
   if (p === '/public/wishlists') {
     const page = +(u.searchParams.get('page') ?? 1), ty = u.searchParams.get('type')
-    const all = Array.from({ length: 30 }, (_, i) => ({ slug: i ? `demo${i}` : 'demo', title: `公開清單 ${i + 1}`, type: i % 3 ? 'registry' : 'relief', cover_image_url: null, cover_preset: ['birthday', 'wedding', 'baby', 'housewarming', 'graduation', 'holiday', 'travel', 'gift'][i % 8], event_date: null, owner: { display_name: '小愛', handle: 'xiaoai' }, item_count: 3, completion_pct: (i * 7) % 100 })).filter(w => !ty || w.type === ty)
+    const all = Array.from({ length: 30 }, (_, i) => ({ slug: i ? `demo${i}` : 'demo', title: `公開清單 ${i + 1}`, type: i % 3 ? 'registry' : 'relief', cover_image_url: null, cover_preset: ['birthday', 'wedding', 'baby', 'housewarming', 'graduation', 'holiday', 'travel', 'gift'][i % 8], event_date: null, owner: i % 3 ? { display_name: '小愛', handle: 'xiaoai' } : null, org: i % 3 ? null : { name: reliefOrg.display_name, slug: reliefOrg.slug }, item_count: 3, completion_pct: (i * 7) % 100 })).filter(w => !ty || w.type === ty)
     return send(res, 200, { wishlists: all.slice((page - 1) * 24, page * 24), next_page: all.length > page * 24 ? page + 1 : null })
   }
   if ((m = p.match(/^\/public\/wishlists\/([^/]+)$/))) {
