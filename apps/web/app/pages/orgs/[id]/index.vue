@@ -246,7 +246,7 @@ async function applyPermit(pid: string) {
 @media (min-width:768px){
   .oh-list li{grid-template-columns:auto auto 1fr}
   .oh-list li>.c-badge,.oh-tags{grid-column:2}
-  .oh-acts{grid-column:3;grid-row:1/3;justify-self:end;margin:0}
+  .oh-acts{grid-column:3;grid-row:1/3;justify-self:end;margin:0;flex-wrap:nowrap;white-space:nowrap}
   .oh-list li>.c-mute{grid-column:1/3}
 }
 </style>
