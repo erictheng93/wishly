@@ -103,6 +103,10 @@
       "permits": "Fundraising permits",
       "permitsNone": "No approved, unexpired permit: sites cannot be created or resumed",
       "permitExpired": "Expired",
+      "permitToday": "Expires today",
+      "permitDaysLeft": "Expires in {n} day | Expires in {n} days",
+      "noItems": "No items yet",
+      "siteStat": "{open} still needed・{recv} received",
       "permitSaved": "Submitted. Once approved it can be used for sites",
       "permitSt": {
         "pending": "In review",

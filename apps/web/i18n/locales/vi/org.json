@@ -103,6 +103,10 @@
       "permits": "Giấy phép quyên góp",
       "permitsNone": "Không có giấy phép đã duyệt còn hiệu lực: không thể tạo hoặc mở lại điểm cứu trợ",
       "permitExpired": "Hết hạn",
+      "permitToday": "Hết hạn hôm nay",
+      "permitDaysLeft": "Hết hạn sau {n} ngày",
+      "noItems": "Chưa có mặt hàng",
+      "siteStat": "Còn thiếu {open} mục・đã nhận {recv}",
       "permitSaved": "Đã gửi. Sau khi được duyệt có thể dùng cho điểm cứu trợ",
       "permitSt": {
         "pending": "Đang xét duyệt",

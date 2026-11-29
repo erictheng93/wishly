@@ -103,6 +103,10 @@
       "permits": "勸募許可",
       "permitsNone": "目前沒有已核准且未到期的許可，無法建立或恢復據點",
       "permitExpired": "已到期",
+      "permitToday": "今天到期",
+      "permitDaysLeft": "{n} 天後到期",
+      "noItems": "尚未加入品項",
+      "siteStat": "尚缺 {open} 項・已實收 {recv}",
       "permitSaved": "已送審，審核通過後即可用於據點",
       "permitSt": {
         "pending": "審核中",
