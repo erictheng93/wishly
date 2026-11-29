@@ -99,10 +99,11 @@ async fn create(
     Json(b): Json<NewEvent>,
 ) -> R<(StatusCode, Json<Value>)> {
     require_role(&st.pool, org, u.id, "coordinator").await?;
-    // 同一句查詢帶回是否有已核准許可：無許可的組織只能開公益清單，不能建事件頁
+    // 同一句查詢帶回是否有目前有效的許可（approved 且今天在效期內，與據點上線判斷一致）：無有效許可的組織只能開公益清單，不能建事件頁
     let (verified, has_permit): (bool, bool) = sqlx::query_as(
         "SELECT verification_status = 'verified',
-                EXISTS (SELECT 1 FROM org_permits WHERE org_id = organizations.id AND status = 'approved')
+                EXISTS (SELECT 1 FROM org_permits WHERE org_id = organizations.id AND status = 'approved'
+                       AND (now() AT TIME ZONE 'Asia/Taipei')::date BETWEEN valid_from AND valid_to)
            FROM organizations WHERE id=$1",
     )
     .bind(org)
@@ -119,7 +120,7 @@ async fn create(
         return Err(AppError::problem(
             409,
             "PERMIT_REQUIRED",
-            "需至少一張已核准的勸募許可才能建立災害事件",
+            "需至少一張目前有效的勸募許可才能建立災害事件",
         ));
     }
     let name = validate::text(&b.name, "/name", false)?;

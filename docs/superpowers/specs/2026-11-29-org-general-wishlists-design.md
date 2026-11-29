@@ -177,7 +177,7 @@ mutate 的 CHECK 定位用正則 `\bCONSTRAINT\s+name\s+CHECK\s*\(`（`mutate.py
 | `org_sites.rs:175` | `save_address` 寫 `shipping_addresses` | 不改，公益清單也要寫（眾籌採購用，§9） | 擋（眾籌清單無法上線） |
 | `org_sites.rs:176-184` | 稽核 `site.create`，diff 帶 event / permit | 不改，公益清單兩欄為 null | — |
 | `org_sites.rs:110` | `claim_ttl_hours` 預設 48 | 不改，前端可以帶值 | — |
-| `relief_events.rs:101-115` | 建立事件只驗組織 verified | 同一句查詢加上「組織至少有一張 approved 許可」，否則 409 `PERMIT_REQUIRED`（§2.2 判斷） | 無許可組織可建事件頁 |
+| `relief_events.rs:101-115` | 建立事件只驗組織 verified | 同一句查詢加上「組織至少有一張有效的 approved 許可（approved 且今天在效期內）」，否則 409 `PERMIT_REQUIRED`（§2.2 判斷） | 無許可組織可建事件頁 |
 
 建立公益清單須組織已通過認證（`verified`），否則 403 `ORG_NOT_VERIFIED`（第一期驗收時補上的檢查，救災據點本來就有）。
 
@@ -389,7 +389,7 @@ i18n 五語系（`i18n/locales/{zh-Hant,zh-Hans,en,vi,id}/`）要新增的 key �
 - 開關關閉：公益清單建立回 422 `REQUIRED /event_id`；無許可組織送審回 422 `/permits`、通過回 409 `PERMIT_REQUIRED`（自既有測試搬入）。
 - ORGS 關閉：`POST /orgs/{id}/sites` 回 404。
 - 開關開啟：無許可組織可送審、可通過。
-- 無許可組織建立事件：409 `PERMIT_REQUIRED`。
+- 無有效許可（無許可或只剩過期許可）的組織建立事件：409 `PERMIT_REQUIRED`。
 
 **PATCH**
 - 公益清單上線、暫停、恢復、結束都成功，不會 404 或 409。

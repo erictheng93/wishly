@@ -241,6 +241,24 @@ async fn create_event_requires_an_approved_permit(pool: PgPool) {
 
 // ---------- PATCH ----------
 
+/// 建立事件須有「目前有效」的許可：只剩過期的 approved 許可一樣 409，有效的才 201
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn create_event_requires_a_currently_valid_permit(pool: PgPool) {
+    let f = fx(&pool).await;
+    let body = json!({"name":"花蓮地震","hazard_type":"earthquake","counties":["花蓮縣"],"occurred_on":"2026-04-03"});
+    let uri = format!("/orgs/{}/events", f.org);
+    permit(&pool, f.org, "approved", -10).await; // 已過期
+    let (s, _, v) = call(&pool, "POST", &uri, &ck(&f.coord.token), Some(body.clone())).await;
+    assert_eq!(
+        (s, v["code"].as_str()),
+        (StatusCode::CONFLICT, Some("PERMIT_REQUIRED")),
+        "{v}"
+    );
+    permit(&pool, f.org, "approved", 30).await;
+    let (s, _, v) = call(&pool, "POST", &uri, &ck(&f.coord.token), Some(body)).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+}
+
 #[sqlx::test(migrations = "../../db/migrations")]
 async fn general_list_publish_pause_resume_close(pool: PgPool) {
     let f = fx(&pool).await;
