@@ -11,6 +11,42 @@ fn full(tax: &str) -> Value {
         "registration_no":"REG-9","authority":"內政部","rep_name":"代表","contact_name":"聯絡","contact_phone":"0912345678",
         "public_email":"a@example.com"})
 }
+/// 選填欄位（website / intro / contact_title / public_phone）PATCH 空字串＝清空存 NULL；必填欄位空字串仍 422。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn optional_fields_clear_with_empty_string(pool: PgPool) {
+    let u = user(&pool, "A").await;
+    let mut b = full("12345675");
+    b["website"] = json!("https://a.example");
+    b["intro"] = json!("簡介");
+    b["contact_title"] = json!("理事");
+    b["public_phone"] = json!("02-1234");
+    let (_, v) = create(&pool, &u.token, b).await;
+    let id = oid(&v);
+    let patch = |b: Value| {
+        let (pool, tok) = (pool.clone(), u.token.clone());
+        async move { call(&pool, "PATCH", &format!("/orgs/{id}"), &ck(&tok), Some(b)).await }
+    };
+    let (s, _, v) =
+        patch(json!({"website":"","intro":"","contact_title":"","public_phone":""})).await;
+    assert_eq!(s, StatusCode::OK);
+    for k in ["website", "intro", "contact_title", "public_phone"] {
+        assert!(v[k].is_null(), "{k} 應被清空");
+    }
+    for k in [
+        "rep_name",
+        "contact_name",
+        "contact_phone",
+        "public_email",
+        "legal_name",
+    ] {
+        let (s, _, e) = patch(json!({ k: "" })).await;
+        assert_eq!(
+            (s, ptr(&e)),
+            (StatusCode::UNPROCESSABLE_ENTITY, format!("/{k}").as_str())
+        );
+    }
+}
+
 async fn create(pool: &PgPool, tok: &str, b: Value) -> (StatusCode, Value) {
     let (s, _, v) = call(pool, "POST", "/orgs", &ck(tok), Some(b)).await;
     (s, v)

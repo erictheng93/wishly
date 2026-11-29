@@ -61,7 +61,8 @@ onMounted(() => run(init).finally(() => { loading.value = false }))
 // 欄位 blur 自動保存；尚無草稿時等第 1 步「下一步」才建立
 async function save(f: string) {
   if (!org.value || !can(f)) return
-  await run(async () => { await api(`/orgs/${org.value.id}`, { method: 'PATCH', body: { [f]: form[f] } }) })
+  if ((form[f] ?? '').trim() === (org.value[f] ?? '')) return // 沒改就不送（Tab 走過欄位不該打 API，也不該送空字串）
+  await run(async () => { await api(`/orgs/${org.value.id}`, { method: 'PATCH', body: { [f]: form[f] } }); org.value[f] = (form[f] ?? '').trim() })
 }
 // Logo（選填）：沿用圖片上傳元件取得 key 後 PATCH；尚無草稿時先暫存，建立草稿後再掛上
 const logoKey = ref<string | null>(null), logoReset = ref(0)
