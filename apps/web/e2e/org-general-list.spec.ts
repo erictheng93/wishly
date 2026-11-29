@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { loginBrowser, memberClaim, registerUser, sql, uid } from './helpers'
+import { loginBrowser, makeStaff, memberClaim, registerUser, sql, uid } from './helpers'
 
 // 公益清單（組織清單：沒有事件、沒有許可）。截圖只在設 SHOTS=1 時輸出到 .shots/
 // 等進場動畫結束再拍，否則畫面是半透明的
@@ -176,4 +176,87 @@ test('公益清單：探索頁用「公益清單」篩選看得到、卡片顯�
     await card.getByRole('link', { name: title }).click()
     await expect(v).toHaveURL(new RegExp(`/s/${slug}$`))
   } finally { await vctx.close() }
+})
+
+// 窄螢幕版面：沿用 responsive.spec.ts 的溢出判定（documentElement.scrollWidth <= innerWidth）
+const WIDTHS = [390, 768, 1024]
+const noOverflow = (p: Page) => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+
+test('公益清單：主控台 / 編輯頁 / 組織頁 / 分享頁 / 探索頁在 390、768、1024 寬無橫向溢出', async ({ browser }) => {
+  const o = await mkOrg('genrwd', { permit: true })
+  const permit = sql(`SELECT id FROM org_permits WHERE org_id = '${o.org}'`)
+  const ev = sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), 'E2E 版面事件', 'typhoon', ARRAY['花蓮縣'], current_date, '${o.org}') RETURNING id`).split('\n')[0]
+  const longTitle = (k: string) => `E2E 版面測試用的非常長的${k}標題一二三四五六七八九十 ${uid()}`
+  const mk = (title: string, withEvent: boolean) => {
+    const r = sql(`INSERT INTO wishlists (owner_id, type, status, slug, title, visibility, org_id, event_id, permit_id, site_address, site_status)
+      VALUES ('${o.userId}', 'relief', 'active', substr(md5(random()::text), 1, 10), '${title}', 'public', '${o.org}', ${withEvent ? `'${ev}', '${permit}'` : 'NULL, NULL'}, '花蓮縣光復鄉中山路一號', 'active') RETURNING id, slug`).split('\n')[0]!.split('|')
+    sql(`INSERT INTO wishlist_items (wishlist_id, title, qty_needed, category, urgency) VALUES ('${r[0]}', '白米', 5, 'food', 'high')`)
+    return { id: r[0]!, slug: r[1]!.trim(), title }
+  }
+  mk(longTitle('救災據點'), true)
+  const list = mk(longTitle('公益清單'), false)
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  await loginBrowser(ctx, o.u)
+  const p = await ctx.newPage()
+  const vctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const v = await vctx.newPage()
+  try {
+    for (const width of WIDTHS) {
+      await p.setViewportSize({ width, height: 900 }); await v.setViewportSize({ width, height: 900 })
+      await test.step(`主控台 @${width}`, async () => {
+        await p.goto(`/orgs/${o.org}`)
+        const rows = p.locator('.oh-list li', { has: p.locator('.oh-acts a:nth-child(3)') })
+        await expect(rows).toHaveCount(2)
+        expect(await noOverflow(p)).toBe(true)
+        if (width >= 768) for (const row of await rows.all()) { // 動作連結（編輯 / 實收登記 / 公開頁）同一行
+          const ys = await Promise.all((await row.locator('.oh-acts a').all()).map(async a => Math.round((await a.boundingBox())!.y)))
+          expect(ys).toHaveLength(3)
+          expect(new Set(ys).size, `動作連結 y：${ys}`).toBe(1)
+        }
+      })
+      await test.step(`編輯頁 @${width}`, async () => {
+        await p.goto(`/lists/${list.id}/edit`)
+        await expect(p.locator('input[name=recipient_phone]')).toBeVisible()
+        expect(await noOverflow(p)).toBe(true)
+      })
+      await test.step(`組織公開頁 @${width}`, async () => {
+        await v.goto(`/o/${o.slug}`)
+        await expect(v.getByRole('heading', { name: '公益清單' })).toBeVisible()
+        await expect(v.getByRole('link', { name: list.title })).toBeVisible()
+        expect(await noOverflow(v)).toBe(true)
+      })
+      await test.step(`分享頁 @${width}`, async () => {
+        await v.goto(`/s/${list.slug}`)
+        await expect(v.getByRole('heading', { level: 1 })).toBeVisible()
+        expect(await noOverflow(v)).toBe(true)
+      })
+      await test.step(`探索頁（公益清單篩選）@${width}`, async () => {
+        // API 有 10 秒快取，重載到新清單出現為止
+        await expect(async () => {
+          await v.goto('/explore')
+          await v.getByRole('button', { name: '公益清單', exact: true }).click()
+          await expect(v.getByRole('link', { name: list.title })).toBeVisible({ timeout: 2000 })
+        }).toPass({ timeout: 30000 })
+        expect(await noOverflow(v)).toBe(true)
+      })
+    }
+  } finally { await ctx.close(); await vctx.close() }
+})
+
+// 後台分析：清單類型分佈把公益清單與救災分開；小樣本抑制（< 5 筆回 null），所以至少建 5 份
+test('後台分析：清單類型出現「公益清單」標籤，且不露出原始鍵 charity', async ({ browser }) => {
+  const o = await mkOrg('genana', { permit: false })
+  for (let i = 0; i < 5; i++) sql(`INSERT INTO wishlists (owner_id, type, status, slug, title, visibility, org_id, site_address, site_status)
+    VALUES ('${o.userId}', 'relief', 'active', substr(md5(random()::text), 1, 10), 'E2E 分析公益清單 ${i}', 'public', '${o.org}', '花蓮縣光復鄉中山路一號', 'active')`)
+  const staff = await registerUser({ tag: 'anastaff' })
+  makeStaff(staff.email)
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  await loginBrowser(ctx, staff)
+  const p = await ctx.newPage()
+  try {
+    await p.goto('/admin/analytics')
+    await expect(p.getByText('清單類型')).toBeVisible()
+    await expect(p.getByText('公益清單', { exact: true })).toBeVisible()
+    await expect(p.locator('main')).not.toContainText('charity')
+  } finally { await ctx.close() }
 })
