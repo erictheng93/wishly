@@ -116,8 +116,10 @@
       "heading": "探索公开清单",
       "type": {
         "wishlist": "心愿清单",
-        "relief": "救助"
+        "relief": "公益清单"
       },
+      "typeAria": "类型",
+      "all": "全部",
       "empty": "目前没有公开的清单。",
       "itemCount": "{n} 件",
       "by": "・由",

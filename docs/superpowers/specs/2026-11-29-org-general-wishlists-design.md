@@ -257,7 +257,7 @@ mutate 的 CHECK 定位用正則 `\bCONSTRAINT\s+name\s+CHECK\s*\(`（`mutate.py
 | `public.rs:577` 事件列表、`:636` 事件頁 | `w.event_id = ... AND LIVE_SITE` | 不會出現（反目標） | 不改 |
 | `public.rs:671-675` 組織頁 `sites` | `JOIN relief_events`（inner） | 被排除 | 同一句查詢改成回 `{sites, lists}` 兩個 `jsonb_agg` 子查詢。`sites` 條件不變；`lists` 取 `w.org_id = $1 AND w.event_id IS NULL AND {LIVE_SITE}`，欄位為 slug、title、site_address、site_status。不多一次往返，快取標頭不變 |
 | `public.rs:664-665` 組織頁 `received_qty` | `type='relief'` | 已計入 | 不改 |
-| `public.rs:191` 探索頁 | `w.type <> 'relief'` | 排除 | 第一期不改（§11） |
+| `public.rs:191` 探索頁 | `w.type <> 'relief'` | 排除 | 第四期已改：`(w.type <> 'relief' OR (w.event_id IS NULL AND LIVE_SITE))`，見 §11 |
 | `public.rs:45` status | — | — | 加 `charity_lists_enabled` |
 | `support.rs:11-17` `TARGET_LIVE_SQL` | `(w.type <> 'relief' OR LIVE_SITE)` | 走 `LIVE_SITE`，會驗組織 verified 與 `site_status` | 不改 |
 | `org_receipts.rs:86-91,163-166` | `w.type='relief' AND w.org_id=$2` | 可登記實收、可列表 | 不改 |
@@ -276,7 +276,7 @@ mutate 的 CHECK 定位用正則 `\bCONSTRAINT\s+name\s+CHECK\s*\(`（`mutate.py
 | 不顯示捐助者姓名 | CHECK `wishlists_relief_no_names`（`0001_mvp.sql:138`）；PATCH 422（`wishlists.rs:777-783`）；建立時 INSERT 不帶該欄，預設 false |
 | 不可驚喜 | CHECK `wishlists_surprise_not_relief`（`0001_mvp.sql:135`）。應用層目前沒有 422，見 §10 |
 | 固定公開 | CHECK `wishlists_relief_public`（`0041:129`）；PATCH `visibility` 422 `IMMUTABLE`（`wishlists.rs:1025-1039`）；建立時寫死 `'public'`（`org_sites.rs:153`） |
-| 顯示組織而非個人 | 分享頁 `owner` 為 null、帶 `org`（`public.rs:489,494`）；捐助者個人頁與好友動態以 `org_id` 改帶組織（`profiles.rs`、`friends.rs`，#253）；支持品項摘要 `COALESCE(組織名, 個人名)`（`support.rs:57`、`:122`）；探索頁排除（`public.rs:191`） |
+| 顯示組織而非個人 | 分享頁 `owner` 為 null、帶 `org`（`public.rs:489,494`）；捐助者個人頁與好友動態以 `org_id` 改帶組織（`profiles.rs`、`friends.rs`，#253）；支持品項摘要 `COALESCE(組織名, 個人名)`（`support.rs:57`、`:122`）；探索頁同樣以 `owner: null` + `org: {name, slug}` 呈現（第四期，`public.rs::explore_body`） |
 | 不進個人頁、儀表板、生日、好友動態 | `org_id IS NULL` 過濾：`profiles.rs:286`、`wishlists.rs:597`、`birthday.rs:28`、`friends.rs:598`、`notify_jobs.rs:18`、`onboarding.rs:29` |
 
 ## 9. 眾籌（決定 4）
@@ -304,13 +304,17 @@ mutate 的 CHECK 定位用正則 `\bCONSTRAINT\s+name\s+CHECK\s*\(`（`mutate.py
 
 ## 11. 探索頁
 
-第一期的行為：探索頁以 `w.type <> 'relief'` 排除救災清單（`public.rs:191`），公益清單因此自動不出現，sitemap 也不會列出（`apps/web/server/routes/sitemap.xml.ts` 依探索頁取 `/s/` 網址）。
+第一期的行為：探索頁以 `w.type <> 'relief'` 排除救災清單，公益清單因此自動不出現。
 
-**後續待決**（不是本次的阻擋項）：要不要讓公益清單進探索頁。若要，至少要做到：
-- 條件改成 `(w.type <> 'relief' OR (w.event_id IS NULL AND {LIVE_SITE}))`。
-- 卡片改帶組織，不可沿用 `JOIN users o` 取建立者名字（`public.rs:181-195`）。
-- `?type=` 白名單（`public.rs:108-118`）決定怎麼篩選。
-- 前端 `pages/explore.vue` 的類型標籤。
+**第四期已實作**（公益清單進探索頁）：
+- 條件：`(w.type <> 'relief' OR (w.event_id IS NULL AND {LIVE_SITE}))`。`LIVE_SITE` 的許可 NOT EXISTS 在 `permit_id` 為 NULL 時恆真，公益清單視為上線，直接重用。救災據點（有事件）仍只走 `/public/relief-events`。
+- 建立者帳號：`(w.org_id IS NOT NULL OR (o.deleted_at IS NULL AND o.blocked_at IS NULL))`，與分享頁一致，建立者被停權或刪帳號不影響組織清單。
+- 卡片：同一句 SQL `LEFT JOIN organizations`，組織清單的 `owner` 為 null（SQL 內即以 `CASE WHEN w.org_id IS NULL` 擋掉建立者姓名與 handle），改帶 `org: {name, slug}`；個人清單 `org` 為 null。
+- `?type=relief` 本來就在白名單，現在意思是「只看公益清單」；回應中組織清單的 `type` 仍是 `relief`。
+- `ORGS_ENABLED` 關閉時 `/public/wishlists/{slug}` 不受 `orgs_gate` 管（只管 `/public/orgs`、`/public/relief-events` 等），所以探索頁不擋；前端在開關關閉時隱藏「公益清單」篩選，且卡片上的組織名不連到 `/o/{slug}`（該路由會 404）。`CHARITY_LISTS_ENABLED` 只管新建，探索頁不看。
+- 快取：程序內 10 秒 + CDN `s-maxage=10`、鍵 `(page, type)` 不需改；組織被撤銷、清單暫停後最多約 10 秒（CDN 加 `stale-while-revalidate=60` 時最長約 70 秒）從探索頁消失，沿用個人清單下線的同一套，不另做 purge。
+- sitemap：依探索頁的 `item_count >= INDEX_MIN_ITEMS` 取 `/s/` 網址，與 `/s/[slug]` 的 noindex 判斷（非支持品項數 < 3）同口徑，公益清單自動收錄，不需改。
+- 前端：`/explore` 在 `ORGS_ENABLED` 開啟時多一排篩選（全部 / 公益清單），組織清單卡片顯示「由 {組織名}」並連到 `/o/{slug}`。
 
 ## 12. 前端
 
@@ -366,7 +370,7 @@ i18n 五語系（`i18n/locales/{zh-Hant,zh-Hans,en,vi,id}/`）要新增的 key �
 - 單元測試：開關開啟時，沒有許可也可以進第 4 步；開關關閉時維持必填。
 - e2e：無許可組織送審 → staff 通過 → 主控台只看得到「建立公益清單」。
 
-### 第四期（待決）：探索頁
+### 第四期（已實作）：探索頁
 
 見 §11。
 
