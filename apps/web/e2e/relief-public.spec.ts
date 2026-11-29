@@ -36,4 +36,5 @@ test('救災公開頁：列表、事件缺口、舊 slug 轉址、分享頁組�
 
   await page.goto(`/o/${orgSlug}`)
   await expect(page.getByRole('link', { name: title })).toBeVisible()
+  await expect(page.getByText(`P-${t}`)).toBeVisible()
 })
