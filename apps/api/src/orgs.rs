@@ -478,10 +478,15 @@ async fn submit(
             "請至少上傳一份立案文件",
         ));
     }
-    let permits: i64 = sqlx::query_scalar("SELECT count(*) FROM org_permits WHERE org_id=$1")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+    // 公益清單開關開啟時許可選填（沒有許可只能開公益清單，不能開救災據點）
+    let permits: i64 = if crate::config::get().charity_lists() {
+        1
+    } else {
+        sqlx::query_scalar("SELECT count(*) FROM org_permits WHERE org_id=$1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?
+    };
     if permits == 0 {
         return Err(AppError::invalid(
             "/permits",

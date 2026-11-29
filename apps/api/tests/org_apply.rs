@@ -107,7 +107,7 @@ async fn second_draft_conflicts(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../db/migrations")]
-async fn submit_requires_fields_documents_permit(pool: PgPool) {
+async fn submit_requires_fields_and_documents(pool: PgPool) {
     let u = user(&pool, "A").await;
     let mut b = full("12345675");
     b.as_object_mut().unwrap().remove("tax_id");
@@ -128,10 +128,8 @@ async fn submit_requires_fields_documents_permit(pool: PgPool) {
         (s, ptr(&e)),
         (StatusCode::UNPROCESSABLE_ENTITY, "/documents")
     );
+    // 公益清單開關開啟（dev 預設）時許可選填；開關關閉時要求至少一張許可，見 charity_lists_disabled.rs
     add_docs(&pool, id, u.id, true, false).await;
-    let (s, e) = submit(&pool, &u.token, id).await;
-    assert_eq!((s, ptr(&e)), (StatusCode::UNPROCESSABLE_ENTITY, "/permits"));
-    add_docs(&pool, id, u.id, false, true).await;
     // 上一輪的補件意見：重新送審後要清掉，staff 不會看到過期的備註
     sqlx::query("UPDATE organizations SET review_note='請補統編證明' WHERE id=$1")
         .bind(id)

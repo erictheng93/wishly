@@ -266,3 +266,51 @@ async fn concurrent_restores_apply_once(pool: PgPool) {
         .unwrap();
     assert_eq!(n, 1);
 }
+
+/// 恢復認證：公益清單（無事件、無許可）一併恢復上線。漏掉 `permit_id IS NOT NULL` 判斷會讓它永遠停在 permit_invalid
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn restore_brings_back_general_list(pool: PgPool) {
+    let TestUser { id: owner, .. } = user(&pool, "owner").await;
+    let TestUser { token: st, .. } = staff(&pool, "staff").await;
+    let o = common::org(&pool, owner, "verified").await;
+    common::member(&pool, o, owner, "owner").await;
+    let g = common::general_site(&pool, o, owner, "active").await;
+    revoke(&pool, &st, o).await;
+    assert_eq!(site_state(&pool, g.id).await, ("draft".into(), true));
+    let (s, b) = restore(&pool, &st, o).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(
+        b["restored"],
+        json!([g.slug.trim()]),
+        "公益清單恢復後應回到上線: {b}"
+    );
+    assert_eq!(b["skipped"], json!([]));
+    assert_eq!(site_state(&pool, g.id).await, ("active".into(), false));
+}
+
+/// 混合組織：救災據點綁著失效許可（略過），公益清單照常恢復
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn restore_mixed_org_skips_bad_permit_site_but_restores_general_list(pool: PgPool) {
+    let TestUser { id: owner, .. } = user(&pool, "owner").await;
+    let TestUser { token: st, .. } = staff(&pool, "staff").await;
+    let o = common::org(&pool, owner, "verified").await;
+    let p = common::permit(&pool, o, "approved", 30).await;
+    let (ev, _) = common::event(&pool, o).await;
+    let bad = common::site(&pool, o, owner, ev, p, "active").await;
+    let g = common::general_site(&pool, o, owner, "active").await;
+    revoke(&pool, &st, o).await;
+    sqlx::query("UPDATE org_permits SET status='rejected' WHERE id=$1")
+        .bind(p)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (s, b) = restore(&pool, &st, o).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["restored"], json!([g.slug.trim()]));
+    assert_eq!(
+        b["skipped"],
+        json!([{"slug": bad.slug.trim(), "reason": "permit_invalid"}])
+    );
+    assert_eq!(site_state(&pool, g.id).await, ("active".into(), false));
+    assert_eq!(site_state(&pool, bad.id).await, ("draft".into(), false));
+}

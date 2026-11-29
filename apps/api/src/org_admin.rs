@@ -179,7 +179,8 @@ async fn review(
         "needs_changes" => "needs_changes",
         _ => "rejected",
     };
-    if new_status == "verified" {
+    // 公益清單開關開啟時，沒有許可的組織也可通過（只能開公益清單；救災據點仍要有效許可）
+    if new_status == "verified" && !crate::config::get().charity_lists() {
         let ok: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM org_permits WHERE org_id = $1 AND status = 'approved'
                            AND (now() AT TIME ZONE 'Asia/Taipei')::date BETWEEN valid_from AND valid_to)",
@@ -309,9 +310,9 @@ async fn restore(
     let cands: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
         "SELECT w.id, w.slug::text,
                 CASE WHEN w.deleted_at IS NOT NULL OR w.status <> 'draft' THEN 'not_draft'
-                     WHEN NOT EXISTS (SELECT 1 FROM org_permits p WHERE p.id = w.permit_id AND p.org_id = w.org_id AND p.status = 'approved'
+                     WHEN w.permit_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM org_permits p WHERE p.id = w.permit_id AND p.org_id = w.org_id AND p.status = 'approved'
                                       AND (now() AT TIME ZONE 'Asia/Taipei')::date BETWEEN p.valid_from AND p.valid_to) THEN 'permit_invalid'
-                     WHEN NOT EXISTS (SELECT 1 FROM relief_events e WHERE e.id = w.event_id AND e.merged_into IS NULL AND e.moderation_status::text <> 'hidden') THEN 'event_unavailable'
+                     WHEN w.event_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM relief_events e WHERE e.id = w.event_id AND e.merged_into IS NULL AND e.moderation_status::text <> 'hidden') THEN 'event_unavailable'
                 END
            FROM wishlists w WHERE w.org_id = $1 AND w.type = 'relief' AND w.revoke_paused_at IS NOT NULL ORDER BY w.id FOR UPDATE OF w")
         .bind(id).fetch_all(&mut *tx).await?;

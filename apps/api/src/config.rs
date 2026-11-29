@@ -35,6 +35,9 @@ pub struct Config {
     pub ecpay: Option<Ecpay>,
     /// 公益組織 / 救災功能總開關（ORGS_ENABLED，僅 `true` / `1` 為開）；dev/test 恆開，production 預設關，關閉時相關路由回 404
     pub orgs_enabled: bool,
+    /// 公益清單開關（CHARITY_LISTS_ENABLED，僅 `true` / `1` 為開；dev/test 恆開，production 預設關）：
+    /// 管「建立無事件的公益清單」與「無許可組織可送審 / 通過」。實際生效值用 `charity_lists()`（需 ORGS_ENABLED）
+    pub charity_lists_enabled: bool,
     /// 程序內短暫快取（MICRO_CACHE，預設開；`0` / `false` 關閉）：探索頁 10 秒（與 CDN s-maxage 相同）、
     /// system_flags.read_only 1 秒（本程序改旗標時立即失效）。低規主機上省下每個請求的 DB 往返。
     /// 只有經 `from_env` 的正式程序會開；`Config::dev()`（測試 fallback）為關，測試才看得到剛寫入的資料。
@@ -135,6 +138,11 @@ fn var(k: &str) -> Option<String> {
 }
 
 impl Config {
+    /// 公益清單實際生效值：ORGS_ENABLED 關閉時整組功能本來就 404
+    pub fn charity_lists(&self) -> bool {
+        self.orgs_enabled && self.charity_lists_enabled
+    }
+
     /// dev 預設值（僅本機 / 測試）；仍讀環境變數覆寫。
     pub fn dev() -> Config {
         let v = |k: &str, d: &str| var(k).unwrap_or_else(|| d.into());
@@ -188,6 +196,7 @@ impl Config {
                 true,
             )),
             orgs_enabled: true,
+            charity_lists_enabled: true,
             micro_cache: false,
             session_cache: false,
             vapid: None,
@@ -235,6 +244,8 @@ impl Config {
             _ => None,
         };
         c.orgs_enabled = matches!(var("ORGS_ENABLED").as_deref(), Some("true" | "1"));
+        c.charity_lists_enabled =
+            matches!(var("CHARITY_LISTS_ENABLED").as_deref(), Some("true" | "1"));
         c.otp_pepper = must("OTP_PEPPER")?;
         c.oauth_secret = must("OAUTH_SECRET")?;
         c.unsub_secret = must("UNSUB_SECRET")?;

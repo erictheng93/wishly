@@ -521,6 +521,22 @@ pub async fn site(
     TestList { id, slug }
 }
 
+/// 公益清單：type='relief'、屬於組織、event_id 與 permit_id 皆 NULL；直接以 SQL 寫入。
+pub async fn general_site(pool: &PgPool, org: Uuid, creator: Uuid, status: &str) -> TestList {
+    let slug = Uuid::new_v4().simple().to_string()[..10].to_string();
+    let id = sqlx::query_scalar("INSERT INTO wishlists(owner_id,type,status,slug,title,visibility,org_id,site_address,site_status)
+        VALUES($1,'relief',$2::wishlist_status,$3,'公益清單','public',$4,'花蓮縣某處','active') RETURNING id")
+        .bind(creator).bind(status).bind(&slug).bind(org)
+        .fetch_one(pool).await.unwrap();
+    TestList { id, slug }
+}
+
+/// relief 清單（據點或公益清單）的數量型品項（category / urgency 必填）
+pub async fn relief_item(pool: &PgPool, wl: Uuid, qty: i32) -> Uuid {
+    sqlx::query_scalar("INSERT INTO wishlist_items(wishlist_id,title,qty_needed,category,urgency) VALUES($1,'礦泉水',$2,'water','high') RETURNING id")
+        .bind(wl).bind(qty).fetch_one(pool).await.unwrap()
+}
+
 /// 台北時間中午 12:00 的 UTC 時刻：避開安靜時段，worker 測試用（`notify::tick_at`）。
 pub fn noon() -> chrono::DateTime<chrono::Utc> {
     chrono::Utc::now()

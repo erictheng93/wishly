@@ -49,6 +49,8 @@ async fn create_then_similar_within_7_days_same_county(pool: PgPool) {
     let u = user(&pool, "A").await;
     let o = org(&pool, u.id, "verified").await;
     member(&pool, o, u.id, "coordinator").await;
+    // 建立事件需至少一張已核准許可
+    permit(&pool, o, "approved", 30).await;
     let (s, v) = post_ev(&pool, &u.token, o, body("花蓮縣", "2026-10-20")).await;
     assert_eq!(s, StatusCode::CREATED);
     assert_eq!(v["merged_into"], Value::Null);
@@ -77,6 +79,8 @@ async fn invalid_county_422(pool: PgPool) {
     let u = user(&pool, "A").await;
     let o = org(&pool, u.id, "verified").await;
     member(&pool, o, u.id, "owner").await;
+    // 建立事件需至少一張已核准許可
+    permit(&pool, o, "approved", 30).await;
     let (s, v) = post_ev(&pool, &u.token, o, body("花蓮", "2026-10-20")).await;
     assert_eq!(
         (s, v["errors"][0]["pointer"].as_str().unwrap()),
@@ -556,6 +560,8 @@ async fn create_event_is_rate_limited_per_user(pool: PgPool) {
     let u = user(&pool, "A").await;
     let o = org(&pool, u.id, "verified").await;
     member(&pool, o, u.id, "owner").await;
+    // 建立事件需至少一張已核准許可
+    permit(&pool, o, "approved", 30).await;
     // 預填：本小時已用 10 次 → 第 11 次 429
     sqlx::query("INSERT INTO rate_limits (key, window_start, count) VALUES ($1, to_timestamp(floor(extract(epoch FROM now()) / 3600) * 3600), 10)")
         .bind(format!("org-event:{}", u.id)).execute(&pool).await.unwrap();
