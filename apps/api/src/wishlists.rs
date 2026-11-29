@@ -794,6 +794,13 @@ async fn update(
         w.closes_at = v;
     }
     if let Some(v) = boolean(m, "surprise_mode")? {
+        if relief && v {
+            return Err(AppError::invalid(
+                "/surprise_mode",
+                "NOT_APPLICABLE",
+                "救災據點與公益清單不可使用驚喜模式",
+            ));
+        }
         if !v && date_locked {
             return Err(forbidden("驚喜鎖定期間不可關閉驚喜模式"));
         }
@@ -833,7 +840,10 @@ async fn update(
         if relief && new == "active" && w.status != "active" {
             relief_publishable(&mut tx, &w).await?;
             // 草稿 / 關閉的據點重新上線也不可掛在已下架或已合併的事件下（鎖序 organizations → relief_events）
-            crate::org_sites::lock_event(&mut *tx, w.event_id.ok_or(AppError::NotFound)?).await?;
+            // 公益清單（無事件）沒有事件可鎖
+            if let Some(e) = w.event_id {
+                crate::org_sites::lock_event(&mut *tx, e).await?;
+            }
         }
         if new == "active" && w.status == "draft" {
             let n: i64 = sqlx::query_scalar(
@@ -993,13 +1003,16 @@ async fn update(
     {
         crate::cdn::purge_wishlists(vec![w.slug.trim().to_owned()]); // 與上面的 purge 分開寫：mutate.py 的 cdn-private 以原文唯一定位
         let evs: Vec<Uuid> = [w.event_id, old_event].into_iter().flatten().collect();
-        let slugs: Vec<String> =
-            sqlx::query_scalar("SELECT slug::text FROM relief_events WHERE id = ANY($1)")
-                .bind(&evs)
-                .fetch_all(&st.pool)
-                .await
-                .unwrap_or_default();
-        crate::cdn::purge_events(slugs);
+        // 公益清單沒有事件頁，省下這次往返
+        if !evs.is_empty() {
+            let slugs: Vec<String> =
+                sqlx::query_scalar("SELECT slug::text FROM relief_events WHERE id = ANY($1)")
+                    .bind(&evs)
+                    .fetch_all(&st.pool)
+                    .await
+                    .unwrap_or_default();
+            crate::cdn::purge_events(slugs);
+        }
     }
     Ok(Json(load_owned(&st.pool, id, u.id).await?.json()))
 }
@@ -1063,6 +1076,14 @@ async fn apply_site_fields(
         }
     };
     if let Some(p) = uuid("permit_id")? {
+        // 公益清單（無事件）不綁許可；寫入會撞 wishlists_relief_event_permit
+        if w.event_id.is_none() {
+            return Err(AppError::invalid(
+                "/permit_id",
+                "NOT_APPLICABLE",
+                "公益清單不綁勸募許可",
+            ));
+        }
         let ok: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM org_permits WHERE id = $1 AND org_id = $2)",
         )
@@ -1086,9 +1107,21 @@ async fn apply_site_fields(
             .bind(w.org_id)
             .fetch_optional(&mut **tx)
             .await?;
-        let e = new_event.or(w.event_id).ok_or(AppError::NotFound)?;
-        crate::org_sites::lock_event(&mut **tx, e).await?;
-        w.event_id = Some(e);
+        match (new_event, w.event_id) {
+            (Some(_), None) => {
+                return Err(AppError::invalid(
+                    "/event_id",
+                    "NOT_APPLICABLE",
+                    "公益清單不屬於任何事件",
+                ))
+            }
+            (new, Some(cur)) => {
+                let e = new.unwrap_or(cur);
+                crate::org_sites::lock_event(&mut **tx, e).await?;
+                w.event_id = Some(e);
+            }
+            (None, None) => {} // 公益清單恢復營運：沒有事件可鎖
+        }
     }
     Ok(())
 }
@@ -1109,7 +1142,8 @@ async fn relief_publishable(tx: &mut crate::points::Tx<'_>, w: &W) -> R<()> {
             "組織尚未通過審核，據點不能上線。",
         ));
     }
-    let valid: bool = sqlx::query_scalar(
+    // 公益清單（permit_id 為 NULL）不綁許可
+    let valid: bool = w.permit_id.is_none() || sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM org_permits WHERE id = $1 AND org_id = $2 AND status = 'approved'
                         AND (now() AT TIME ZONE 'Asia/Taipei')::date BETWEEN valid_from AND valid_to)")
         .bind(w.permit_id).bind(w.org_id).fetch_one(&mut **tx).await?;

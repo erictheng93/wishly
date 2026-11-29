@@ -115,37 +115,65 @@ async fn create(
             "claim_ttl_hours 必須介於 1 與 8760",
         ));
     }
-    let event = b
-        .event_id
-        .ok_or_else(|| AppError::invalid("/event_id", "REQUIRED", "必填"))?;
-    let permit = b
-        .permit_id
-        .ok_or_else(|| AppError::invalid("/permit_id", "REQUIRED", "必填"))?;
+    // 兩者皆省略且公益清單開關開啟 → 公益清單（無事件、無許可）；只省略其一照舊回該欄 REQUIRED
+    let general =
+        b.event_id.is_none() && b.permit_id.is_none() && crate::config::get().charity_lists();
+    let (event, permit) = if general {
+        (None, None)
+    } else {
+        (
+            Some(
+                b.event_id
+                    .ok_or_else(|| AppError::invalid("/event_id", "REQUIRED", "必填"))?,
+            ),
+            Some(
+                b.permit_id
+                    .ok_or_else(|| AppError::invalid("/permit_id", "REQUIRED", "必填"))?,
+            ),
+        )
+    };
 
     // tx 外計數，429 不被 rollback
     crate::ratelimit::check_pool(&st.pool, &format!("org-site:{}", u.id), 20, 3600).await?;
     for _ in 0..5 {
         let mut tx = st.pool.begin().await?;
         require_role(&mut *tx, org, u.id, "coordinator").await?;
-        // 草稿階段只要求許可屬於本組織且已核准；效期留到上線（PATCH status=active）才檢查
-        let ps: Option<String> =
-            sqlx::query_scalar("SELECT status FROM org_permits WHERE id = $1 AND org_id = $2")
-                .bind(permit)
-                .bind(org)
-                .fetch_optional(&mut *tx)
-                .await?;
-        match ps.as_deref() {
-            None => {
-                return Err(AppError::invalid(
-                    "/permit_id",
-                    "INVALID",
-                    "許可不屬於此組織",
-                ))
+        if let (Some(event), Some(permit)) = (event, permit) {
+            // 草稿階段只要求許可屬於本組織且已核准；效期留到上線（PATCH status=active）才檢查
+            let ps: Option<String> =
+                sqlx::query_scalar("SELECT status FROM org_permits WHERE id = $1 AND org_id = $2")
+                    .bind(permit)
+                    .bind(org)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            match ps.as_deref() {
+                None => {
+                    return Err(AppError::invalid(
+                        "/permit_id",
+                        "INVALID",
+                        "許可不屬於此組織",
+                    ))
+                }
+                Some("approved") => {}
+                Some(_) => return Err(AppError::problem(409, "PERMIT_INVALID", "許可尚未核准")),
             }
-            Some("approved") => {}
-            Some(_) => return Err(AppError::problem(409, "PERMIT_INVALID", "許可尚未核准")),
+            lock_event(&mut *tx, event).await?;
+        } else {
+            // 公益清單沒有許可查詢可間接擋住未認證組織，改直接驗 verified（不加鎖：草稿不上線，上線時 relief_publishable 會在鎖下重驗）
+            let verified: bool = sqlx::query_scalar(
+                "SELECT verification_status = 'verified' FROM organizations WHERE id = $1",
+            )
+            .bind(org)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !verified {
+                return Err(AppError::problem(
+                    403,
+                    "ORG_NOT_VERIFIED",
+                    "組織通過審核後才能建立公益清單",
+                ));
+            }
         }
-        lock_event(&mut *tx, event).await?;
         // 上限檢查併進 INSERT（不多一次往返）。已持有的鎖只有事件 FOR SHARE，並行建立互不互斥，
         // 所以上限是軟性的：並行時可能多出幾筆，不為此升級鎖
         let r = sqlx::query_scalar::<_, Uuid>(
@@ -218,7 +246,7 @@ async fn list(u: CurrentUser, State(st): State<AppState>, Path(org): Path<Uuid>)
                 CASE WHEN revoke_paused_at IS NOT NULL THEN 'revoked'
                      WHEN site_status <> 'paused' THEN NULL
                      WHEN EXISTS (SELECT 1 FROM relief_events e WHERE e.id = wishlists.event_id AND e.moderation_status = 'hidden') THEN 'event_hidden'
-                     WHEN NOT EXISTS (SELECT 1 FROM org_permits p WHERE p.id = wishlists.permit_id AND p.status = 'approved'
+                     WHEN wishlists.permit_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM org_permits p WHERE p.id = wishlists.permit_id AND p.status = 'approved'
                                       AND (now() AT TIME ZONE 'Asia/Taipei')::date BETWEEN p.valid_from AND p.valid_to) THEN 'permit'
                 END AS paused_reason,
                 COALESCE(it.total, 0) AS items_total, COALESCE(it.open, 0) AS items_open,

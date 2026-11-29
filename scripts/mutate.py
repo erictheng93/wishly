@@ -144,7 +144,9 @@ for name, migration, constraint, test in [
     ("check-concierge-only", "0004_crowdfund.sql", "items_concierge_only", CHECK_TEST),
 ]:
     CASES[name] = ("db/migrations/" + migration, None, constraint, None, "migration_constraints", test)
-CASES["check-relief-site"] = ("db/migrations/0041_orgs_relief.sql", None, "wishlists_relief_site", None, "org_schema", "relief_site_requires_org_event_permit_address_status")
+CASES["check-relief-site"] = ("db/migrations/0085_org_general_lists.sql", None, "wishlists_relief_site", None, "org_schema", "relief_site_requires_org_event_permit_address_status")
+CASES["check-relief-event-permit"] = ("db/migrations/0085_org_general_lists.sql", None, "wishlists_relief_event_permit", None, "org_schema", "relief_event_and_permit_are_paired")
+CASES["org-restore-general-list"] = (API + "org_admin.rs", "restore", "WHEN w.permit_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM org_permits p", "WHEN NOT EXISTS (SELECT 1 FROM org_permits p", "org_restore", "restore_brings_back_general_list")
 for name, function, condition in [
     ("claims-reconciliation", "assert_claims_reconciled", "drift.is_empty()"),
     ("wallet-reconciliation", "assert_points_reconciled", "bad.is_empty()"),
@@ -173,6 +175,7 @@ FAILURE_MARKERS.update({
     "reallocation-source-first": "reallocation source-first lock order caused a PostgreSQL deadlock: pg_stat_database.deadlocks",
     "org-restore-for-update": "expected 2 restore statements blocked on the org row lock",
     "org-restore-paused-only": "left: Array [String(",
+    "org-restore-general-list": "公益清單恢復後應回到上線",
     "org-restore-window": "RESTORE_NOT_ALLOWED",
     "org-review-expected-status": "INVALID_STATE",
     "permit-review-expected-status": "INVALID_STATE",

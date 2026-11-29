@@ -262,3 +262,86 @@ async fn relief_permit_swap_to_expired_rejected(pool: PgPool) {
         .await;
     trigger_rejected(r);
 }
+
+/// 救災據點必有事件與許可、公益清單兩者皆無（0085）；有事件無許可、有許可無事件都被擋
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn relief_event_and_permit_are_paired(pool: PgPool) {
+    let u = common::user(&pool, "A").await.id;
+    let o = common::org(&pool, u, "verified").await;
+    let p = common::permit(&pool, o, "approved", 30).await;
+    let (e, _) = common::event(&pool, o).await;
+    for (ev, pm) in [(Some(e), None), (None, Some(p))] {
+        let err = raw_site(
+            &pool,
+            u,
+            "public",
+            Some(o),
+            ev,
+            pm,
+            Some("x"),
+            Some("active"),
+        )
+        .await
+        .expect_err("DB must reject SQLSTATE 23514 constraint wishlists_relief_event_permit");
+        assert_eq!(
+            err.as_database_error().unwrap().constraint(),
+            Some("wishlists_relief_event_permit"),
+            "{ev:?} {pm:?}"
+        );
+    }
+    // 公益清單形狀（無事件、無許可）可以插入；救災據點形狀也可以
+    assert!(raw_site(
+        &pool,
+        u,
+        "public",
+        Some(o),
+        None,
+        None,
+        Some("x"),
+        Some("active")
+    )
+    .await
+    .is_ok());
+    assert!(raw_site(
+        &pool,
+        u,
+        "public",
+        Some(o),
+        Some(e),
+        Some(p),
+        Some("x"),
+        Some("active")
+    )
+    .await
+    .is_ok());
+    // 個人清單帶事件與許可仍被 wishlists_relief_site 擋
+    let err = sqlx::query("INSERT INTO wishlists(owner_id,type,status,slug,title,visibility,event_id,permit_id) VALUES($1,'personal','draft','pppppppppp','x','public',$2,$3)")
+        .bind(u).bind(e).bind(p).execute(&pool).await.unwrap_err();
+    assert_eq!(
+        err.as_database_error().unwrap().constraint(),
+        Some("wishlists_relief_site")
+    );
+}
+
+/// 公益清單上線 trigger：組織未認證時被擋，已認證時不需要許可就通過
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn general_list_activation_needs_verified_org_but_no_permit(pool: PgPool) {
+    let u = common::user(&pool, "A").await.id;
+    let activate = |id: Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("UPDATE wishlists SET status='active' WHERE id=$1")
+                .bind(id)
+                .execute(&pool)
+                .await
+        }
+    };
+    let pending = common::org(&pool, u, "pending").await;
+    let g1 = common::general_site(&pool, pending, u, "draft").await;
+    assert!(activate(g1.id).await.is_err());
+    let verified = common::org(&pool, u, "verified").await;
+    let g2 = common::general_site(&pool, verified, u, "draft").await;
+    activate(g2.id).await.unwrap();
+    // 直接以 active 插入也走同一道 trigger（組織 verified 才過）
+    common::general_site(&pool, verified, u, "active").await;
+}

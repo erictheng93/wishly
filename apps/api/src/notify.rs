@@ -124,13 +124,14 @@ pub async fn enqueue_site_paused<'e, E: sqlx::PgExecutor<'e>>(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO notifications (user_id, channel, kind, payload)
-         SELECT d.user_id, 'email'::notification_channel, 'site.paused', jsonb_build_object('wishlist_id', d.wishlist_id)
+         SELECT d.user_id, 'email'::notification_channel, 'site.paused', jsonb_build_object('wishlist_id', d.wishlist_id, 'general', w.event_id IS NULL)
            FROM (SELECT DISTINCT i.wishlist_id, r.user_id
                    FROM wishlist_items i
                    JOIN (SELECT item_id, user_id FROM claims WHERE status IN ('reserved', 'purchased') AND user_id IS NOT NULL
                          UNION SELECT item_id, user_id FROM contributions WHERE status = 'pledged') r ON r.item_id = i.id
                    JOIN users u ON u.id = r.user_id AND u.deleted_at IS NULL
-                  WHERE i.wishlist_id = ANY($1)) d")
+                  WHERE i.wishlist_id = ANY($1)) d
+           JOIN wishlists w ON w.id = d.wishlist_id")
         .bind(wishlist_ids).execute(ex).await?;
     Ok(())
 }
@@ -1648,6 +1649,16 @@ fn render_inner(lang: Lang, kind: &str, title: &str, payload: &Value) -> (String
                 ),
             )
         }
+        // general = 公益清單（無事件的組織清單）：用「清單」而非「據點」
+        "site.paused" if payload["general"].as_bool() == Some(true) => (
+            l.pick(format!("【Wishly】公益清單《{title}》已暫停"), format!("[Wishly] Charity list \"{title}\" is paused"), format!("[Wishly] Danh sách từ thiện \"{title}\" đã tạm dừng"), format!("[Wishly] Daftar amal \"{title}\" dijeda")),
+            l.pick(
+                format!("你支持的公益清單《{title}》已暫停。請先不要寄出物資，到「我的送禮」確認最新狀況。\n我的送禮：{manage}\n"),
+                format!("The charity list \"{title}\" you're supporting is paused. Please hold off on sending supplies and check the latest status in My gifts.\nMy gifts: {manage}\n"),
+                format!("Danh sách từ thiện \"{title}\" bạn ủng hộ đã tạm dừng. Vui lòng chưa gửi vật phẩm và xem tình hình mới nhất trong Quà tôi tặng.\nQuà tôi tặng: {manage}\n"),
+                format!("Daftar amal \"{title}\" yang kamu dukung dijeda. Mohon jangan kirim barang dulu dan cek kabar terbaru di Hadiah dariku.\nHadiah dariku: {manage}\n"),
+            ),
+        ),
         "site.paused" => (
             l.pick(format!("【Wishly】據點《{title}》已暫停"), format!("[Wishly] Site \"{title}\" is paused"), format!("[Wishly] Điểm \"{title}\" đã tạm dừng"), format!("[Wishly] Lokasi \"{title}\" dijeda")),
             l.pick(
@@ -2187,6 +2198,30 @@ mod tests {
         let (s, b) = render_lang(Lang::Hans, "claim.thank_you", "寶寶清單", &json!({}));
         let all = format!("{s}{b}");
         assert!(all.contains("寶寶清單") && all.contains("谢卡"), "{all}");
+    }
+
+    #[test]
+    fn site_paused_wording_switches_for_general_lists() {
+        // (語系, 公益清單用詞, 救災據點用詞)
+        for (lang, general, site) in [
+            (Lang::Zh, "公益清單", "據點"),
+            (Lang::Hans, "公益清单", "据点"),
+            (Lang::En, "Charity list", "Site"),
+            (Lang::Vi, "Danh sách từ thiện", "Điểm"),
+            (Lang::Id, "Daftar amal", "Lokasi"),
+        ] {
+            let (s, b) = render_lang(lang, "site.paused", "清單A", &json!({"general": true}));
+            assert!(
+                s.contains(general) && b.to_lowercase().contains(&general.to_lowercase()),
+                "{lang:?} {s} {b}"
+            );
+            assert!(!s.contains(site), "{lang:?} {s}");
+            // 舊通知沒有 general、或為 false，維持據點用詞
+            for p in [json!({}), json!({"general": false})] {
+                let (s, _) = render_lang(lang, "site.paused", "清單A", &p);
+                assert!(s.contains(site) && !s.contains(general), "{lang:?} {s}");
+            }
+        }
     }
 
     #[test]

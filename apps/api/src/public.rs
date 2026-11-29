@@ -42,7 +42,7 @@ async fn status(State(st): State<AppState>) -> Result<Response, AppError> {
     let notices = active_notices(&st.pool).await?;
     Ok((
         [(header::CACHE_CONTROL, "public, max-age=30")],
-        Json(json!({ "read_only": read_only, "orgs_enabled": cfg.orgs_enabled, "topup_methods": topup_methods, "notices": notices })),
+        Json(json!({ "read_only": read_only, "orgs_enabled": cfg.orgs_enabled, "charity_lists_enabled": cfg.charity_lists(), "topup_methods": topup_methods, "notices": notices })),
     )
         .into_response())
 }
@@ -668,12 +668,18 @@ mod relief {
         let key = v["logo_key"].take();
         v["logo_url"] = crate::orgs::logo_url(key.as_str());
         v.as_object_mut().map(|o| o.remove("logo_key"));
-        let sites: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT jsonb_build_object('slug', w.slug, 'title', w.title, 'site_address', w.site_address, 'site_status', w.site_status,
-                      'event', jsonb_build_object('slug', e.slug, 'name', e.name))
-               FROM wishlists w JOIN relief_events e ON e.id = w.event_id WHERE w.org_id = $1 AND {LIVE_SITE} ORDER BY w.created_at, w.id")))
-            .bind(id).fetch_all(&st.pool).await?;
-        v["sites"] = json!(sites);
+        // sites（救災據點，有事件）與 lists（公益清單，無事件）同一句查詢帶回，不多一次往返
+        let both: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT jsonb_build_object(
+                'sites', COALESCE((SELECT jsonb_agg(jsonb_build_object('slug', w.slug, 'title', w.title, 'site_address', w.site_address, 'site_status', w.site_status,
+                                                    'event', jsonb_build_object('slug', e.slug, 'name', e.name)) ORDER BY w.created_at, w.id)
+                                     FROM wishlists w JOIN relief_events e ON e.id = w.event_id WHERE w.org_id = $1 AND {LIVE_SITE}), '[]'::jsonb),
+                'lists', COALESCE((SELECT jsonb_agg(jsonb_build_object('slug', w.slug, 'title', w.title, 'site_address', w.site_address, 'site_status', w.site_status)
+                                                    ORDER BY w.created_at, w.id)
+                                     FROM wishlists w WHERE w.org_id = $1 AND w.event_id IS NULL AND {LIVE_SITE}), '[]'::jsonb))")))
+            .bind(id).fetch_one(&st.pool).await?;
+        v["sites"] = both["sites"].clone();
+        v["lists"] = both["lists"].clone();
         Ok((CACHE, Json(v)).into_response())
     }
 }

@@ -15,84 +15,34 @@ async fn org_status(pool: &PgPool, id: uuid::Uuid) -> String {
         .unwrap()
 }
 
+/// 公益清單開關開啟（dev 預設）：許可不再是通過審核的條件；開關關閉時的舊行為見 charity_lists_disabled.rs
 #[sqlx::test(migrations = "../../db/migrations")]
-async fn approve_requires_approved_permit(pool: PgPool) {
+async fn approve_does_not_require_permit_when_charity_lists_enabled(pool: PgPool) {
     let TestUser { id: owner, .. } = user(&pool, "owner").await;
     let TestUser { token: st, .. } = staff(&pool, "staff").await;
-    let o = common::org(&pool, owner, "pending").await;
-    let p = common::permit(&pool, o, "pending", 30).await;
-    let uri = format!("/admin/orgs/{o}/review");
-    let (s, _, b) = call(
-        &pool,
-        "POST",
-        &uri,
-        &ck(&st),
-        Some(json!({"decision":"approve"})),
-    )
-    .await;
-    assert_eq!(
-        (s, b["code"].as_str()),
-        (StatusCode::CONFLICT, Some("PERMIT_REQUIRED")),
-        "{b}"
-    );
-    let (s, _, b) = call(
-        &pool,
-        "POST",
-        &format!("/admin/permits/{p}/review"),
-        &ck(&st),
-        Some(json!({"decision":"approve"})),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK, "{b}");
-    let (s, _, b) = call(
-        &pool,
-        "POST",
-        &uri,
-        &ck(&st),
-        Some(json!({"decision":"approve"})),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK, "{b}");
-    assert_eq!(b["verification_status"], "verified");
-    let n: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM audit_logs WHERE action IN ('org.review','permit.review')",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(n, 2);
-}
-
-#[sqlx::test(migrations = "../../db/migrations")]
-async fn approve_rejects_expired_permit(pool: PgPool) {
-    let TestUser { id: owner, .. } = user(&pool, "owner").await;
-    let TestUser { token: st, .. } = staff(&pool, "staff").await;
-    let o = common::org(&pool, owner, "pending").await;
-    common::permit(&pool, o, "approved", -1).await;
-    let uri = format!("/admin/orgs/{o}/review");
-    let (s, _, b) = call(
-        &pool,
-        "POST",
-        &uri,
-        &ck(&st),
-        Some(json!({"decision":"approve"})),
-    )
-    .await;
-    assert_eq!(
-        (s, b["code"].as_str()),
-        (StatusCode::CONFLICT, Some("PERMIT_REQUIRED")),
-        "{b}"
-    );
-    common::permit(&pool, o, "approved", 30).await;
-    let (s, _, b) = call(
-        &pool,
-        "POST",
-        &uri,
-        &ck(&st),
-        Some(json!({"decision":"approve"})),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK, "{b}");
+    // 沒有許可、只有未核准許可、只有已過期許可：都可通過
+    for permit in [None, Some(("pending", 30)), Some(("approved", -1))] {
+        let o = common::org(&pool, owner, "pending").await;
+        if let Some((status, days)) = permit {
+            common::permit(&pool, o, status, days).await;
+        }
+        let (s, _, b) = call(
+            &pool,
+            "POST",
+            &format!("/admin/orgs/{o}/review"),
+            &ck(&st),
+            Some(json!({"decision":"approve"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{permit:?} {b}");
+        assert_eq!(b["verification_status"], "verified");
+        assert_eq!(org_status(&pool, o).await, "verified");
+    }
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE action = 'org.review'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 3);
 }
 
 #[sqlx::test(migrations = "../../db/migrations")]
