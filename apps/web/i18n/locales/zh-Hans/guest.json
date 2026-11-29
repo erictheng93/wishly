@@ -349,6 +349,7 @@
       "address": "收件地址",
       "contact": "联系组织",
       "permit": "劝募许可：{no}（{from} 至 {to}）",
+      "receivedQty": "累计已收物资：{n} 件",
       "by": "组织：",
       "paused": "此据点目前暂停收件，暂时无法认捐。",
       "closedSite": "此据点已结束收件，无法认捐。",

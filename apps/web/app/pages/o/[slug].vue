@@ -34,6 +34,8 @@ useSeoMeta({
             <a v-if="org.public_email" class="x-nw" :href="`mailto:${org.public_email}`"><UiIcon name="mail" :size="16" />{{ org.public_email }}</a>
             <a v-if="org.public_phone" class="x-nw" :href="`tel:${org.public_phone}`">{{ org.public_phone }}</a>
           </p>
+          <p v-for="p in org.permits" :key="p.permit_no + p.valid_to" class="g-mute x-trust">{{ $t('guest.relief.permit', { no: p.permit_no, from: p.valid_from, to: p.valid_to }) }}</p>
+          <p v-if="org.received_qty > 0" class="g-mute x-trust">{{ $t('guest.relief.receivedQty', { n: org.received_qty.toLocaleString() }) }}</p>
         </div>
       </header>
       <h2 class="x-h2">{{ $t('guest.relief.orgSites') }}</h2>
@@ -71,6 +73,7 @@ html:lang(vi) .x-head h1{line-height:1.22}
 .x-intro{max-width:34em;margin:0 0 12px;font-size:18px;line-height:1.75;white-space:pre-line}
 .x-contact{display:flex;flex-wrap:wrap;gap:4px 20px;margin:0}
 .x-contact a{display:inline-flex;align-items:center;gap:8px;min-height:36px;font-size:14px;text-decoration:none;border-bottom:1px solid var(--red)}
+.x-trust{margin:4px 0 0;font-size:14px}
 .x-nw{white-space:nowrap}
 h2.x-h2{font-size:15px;font-weight:800;letter-spacing:.02em;margin:32px 0 12px}
 .g-foot{margin-top:32px}
