@@ -116,8 +116,10 @@
       "heading": "Jelajahi wishlist publik",
       "type": {
         "wishlist": "Wishlist",
-        "relief": "Bantuan"
+        "relief": "Daftar amal"
       },
+      "typeAria": "Jenis",
+      "all": "Semua",
       "empty": "Belum ada wishlist publik.",
       "itemCount": "{n} barang",
       "by": " ・ oleh",

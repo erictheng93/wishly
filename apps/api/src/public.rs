@@ -90,7 +90,9 @@ type ExploreRow = (
     String,
     Option<String>,
     Option<NaiveDate>,
-    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
     Option<String>,
     i64,
     i64,
@@ -98,7 +100,7 @@ type ExploreRow = (
 );
 
 /// GET /public/wishlists?page=&type=：探索頁，列出所有人的公開清單（訪客可看；不讀 cookie，可被 CDN 快取）。
-/// 條件與 `servable` 一致再加：有品項、未結束、未驚喜鎖定、擁有者正常。
+/// 條件與 `servable` 一致再加：有品項、未結束、未驚喜鎖定、擁有者正常；組織的公益清單（無事件）也列，改帶 `org`、`owner` 為 null。
 /// ponytail: OFFSET 分頁（page 上限 100），清單到數萬筆再改 keyset；清單被收緊時探索頁最多殘留約一分鐘的快取卡片，點進去仍是 403/404。
 async fn explore(
     State(st): State<AppState>,
@@ -179,25 +181,27 @@ async fn explore_body(
 ) -> Result<axum::body::Bytes, AppError> {
     let rows: Vec<ExploreRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT w.slug::text, w.title, w.type::text, w.cover_image_key, w.cover_image_status::text, w.cover_preset, w.event_date,
-                o.display_name, o.handle,
+                CASE WHEN w.org_id IS NULL THEN o.display_name END, CASE WHEN w.org_id IS NULL THEN o.handle END,
+                g.display_name, g.slug::text,
                 (SELECT count(*) FROM wishlist_items i WHERE i.wishlist_id = w.id AND i.deleted_at IS NULL AND i.funding_mode <> 'support'),  -- 與分享頁 noindex 判斷同口徑（sitemap 依此篩）
                 (SELECT COALESCE(sum({claimed}), 0)::bigint FROM wishlist_items i WHERE i.wishlist_id = w.id AND i.deleted_at IS NULL),
                 (SELECT COALESCE(sum({needed}), 0)::bigint FROM wishlist_items i WHERE i.wishlist_id = w.id AND i.deleted_at IS NULL)
-         FROM wishlists w JOIN users o ON o.id = w.owner_id
+         FROM wishlists w JOIN users o ON o.id = w.owner_id LEFT JOIN organizations g ON g.id = w.org_id
          WHERE w.visibility = 'public' AND w.status = 'active' AND w.deleted_at IS NULL AND w.moderation_status = 'ok'
-           AND o.deleted_at IS NULL AND o.blocked_at IS NULL
+           AND (w.org_id IS NOT NULL OR (o.deleted_at IS NULL AND o.blocked_at IS NULL))   -- 組織清單不看建立者帳號狀態（#253）
            AND (w.closes_at IS NULL OR w.closes_at > now())
            AND w.slug::text NOT LIKE 'demo%'   -- 範例清單（db/seed/demo.sql）不上探索頁
-           AND w.type <> 'relief'   -- 救災據點只走 /public/relief-events
+           AND (w.type <> 'relief' OR (w.event_id IS NULL AND {live}))   -- 救災據點（有事件）只走 /public/relief-events；公益清單要組織仍 verified 且上線
            AND NOT surprise_locked(w.surprise_mode, w.event_date)
            AND ($1::text IS NULL OR w.type::text = $1)
            AND EXISTS (SELECT 1 FROM wishlist_items i WHERE i.wishlist_id = w.id AND i.deleted_at IS NULL)
-         ORDER BY w.created_at DESC, w.id DESC LIMIT $2 OFFSET $3", claimed = crate::wishlists::CLAIMED_SQL, needed = crate::wishlists::NEEDED_SQL)))
+         ORDER BY w.created_at DESC, w.id DESC LIMIT $2 OFFSET $3", claimed = crate::wishlists::CLAIMED_SQL, needed = crate::wishlists::NEEDED_SQL, live = LIVE_SITE)))
         .bind(ty).bind(EXPLORE_PAGE + 1).bind((page - 1) * EXPLORE_PAGE).fetch_all(&st.pool).await?;
     let more = rows.len() as i64 > EXPLORE_PAGE;
-    let wishlists: Vec<Value> = rows.into_iter().take(EXPLORE_PAGE as usize).map(|(slug, title, ty, ck, cs, cp, ev, on, oh, n, got, need)| json!({
+    let wishlists: Vec<Value> = rows.into_iter().take(EXPLORE_PAGE as usize).map(|(slug, title, ty, ck, cs, cp, ev, on, oh, gn, gs, n, got, need)| json!({
         "slug": slug, "title": title, "type": ty, "cover_image_url": image_url(ck.as_deref(), &cs), "cover_preset": cp, "event_date": ev,
-        "owner": { "display_name": on, "handle": oh }, "item_count": n, "completion_pct": crate::wishlists::completion_pct(got, need) })).collect();
+        // 組織清單不露出建立者：owner 為 null、改帶 org
+        "owner": on.map(|n| json!({ "display_name": n, "handle": oh })), "org": gn.map(|n| json!({ "name": n, "slug": gs })), "item_count": n, "completion_pct": crate::wishlists::completion_pct(got, need) })).collect();
     Ok(serde_json::to_vec(
         &json!({ "wishlists": wishlists, "next_page": more.then_some(page + 1) }),
     )

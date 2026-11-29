@@ -116,8 +116,10 @@
       "heading": "Explore public lists",
       "type": {
         "wishlist": "Wishlist",
-        "relief": "Relief"
+        "relief": "Charity list"
       },
+      "typeAria": "Type",
+      "all": "All",
       "empty": "There are no public lists yet.",
       "itemCount": "{n} item | {n} items",
       "by": " · by",

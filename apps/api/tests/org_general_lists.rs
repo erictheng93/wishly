@@ -572,7 +572,7 @@ async fn org_page_lists_general_lists_separately_from_sites(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../db/migrations")]
-async fn general_list_not_on_event_pages_or_explore(pool: PgPool) {
+async fn general_list_not_on_event_pages(pool: PgPool) {
     let f = fx(&pool).await;
     let (g, _) = live_list(&pool, &f).await;
     // 事件頁只含有事件的據點，公益清單不算；事件列表只列有上線據點的事件
@@ -599,9 +599,149 @@ async fn general_list_not_on_event_pages_or_explore(pool: PgPool) {
         .unwrap();
     let (_, v) = get(&pool, "/public/relief-events", &vec![]).await;
     assert_eq!(v["events"].as_array().unwrap().len(), 0, "{v}");
-    // 探索頁不含
+}
+
+/// 探索頁的 slug 清單（去空白）
+async fn explore_slugs(pool: &PgPool, q: &str) -> Vec<String> {
+    let (s, v) = get(pool, &format!("/public/wishlists{q}"), &vec![]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    v["wishlists"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["slug"].as_str().unwrap().trim().to_string())
+        .collect()
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn explore_lists_general_list_without_creator(pool: PgPool) {
+    let f = fx(&pool).await;
+    let (l, _) = live_list(&pool, &f).await;
+    let (s, v) = get(&pool, "/public/wishlists", &vec![]).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let w = &v["wishlists"][0];
+    assert_eq!(
+        w["slug"].as_str().map(str::trim),
+        Some(l.slug.trim()),
+        "{v}"
+    );
+    assert_eq!(w["type"], "relief");
+    assert!(w["owner"].is_null(), "{v}");
+    assert_eq!(w["org"]["name"], "測試協會");
+    assert_eq!(w["org"]["slug"].as_str(), Some(f.org_slug.trim()));
+    let raw = v.to_string();
+    assert!(
+        !raw.contains("建立者小美") && !raw.contains("creator"),
+        "{raw}"
+    );
+    // 個人清單照舊：有 owner、org 為 null
+    let u = user(&pool, "個人").await;
+    let mine = wishlist(&pool, u.id, ListOpts::default()).await;
+    item(&pool, mine.id, "禮物", 1).await;
     let (_, v) = get(&pool, "/public/wishlists", &vec![]).await;
-    assert!(v["wishlists"].as_array().unwrap().is_empty(), "{v}");
+    let p = v["wishlists"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["slug"].as_str().map(str::trim) == Some(mine.slug.trim()))
+        .unwrap();
+    assert_eq!(p["owner"]["display_name"], "個人");
+    assert!(p["org"].is_null(), "{p}");
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn explore_hides_non_live_general_lists(pool: PgPool) {
+    let f = fx(&pool).await;
+    // 救災據點（有事件）不列
+    let p = permit(&pool, f.org, "approved", 30).await;
+    let (ev, _) = event(&pool, f.org).await;
+    let s = site(&pool, f.org, f.owner.id, ev, p, "active").await;
+    relief_item(&pool, s.id, 5).await;
+    assert!(explore_slugs(&pool, "").await.is_empty());
+    // 上線的公益清單 → 列；逐一破壞條件 → 不列
+    let (l, _) = live_list(&pool, &f).await;
+    let slugs = explore_slugs(&pool, "").await;
+    assert_eq!(slugs, vec![l.slug.trim().to_string()]);
+    for (bad, ok) in [
+        ("status='draft'", "status='active'"),
+        ("site_status='paused'", "site_status='active'"),
+        (
+            "moderation_status='hidden', moderation_reason='x'",
+            "moderation_status='ok', moderation_reason=NULL",
+        ),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE wishlists SET {bad} WHERE id=$1"
+        )))
+        .bind(l.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(explore_slugs(&pool, "").await.is_empty(), "{bad}");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE wishlists SET {ok} WHERE id=$1"
+        )))
+        .bind(l.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "UPDATE organizations SET verification_status='rejected', verified_at=NULL WHERE id=$1",
+    )
+    .bind(f.org)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(explore_slugs(&pool, "").await.is_empty(), "org rejected");
+    sqlx::query(
+        "UPDATE organizations SET verification_status='verified', verified_at=now() WHERE id=$1",
+    )
+    .bind(f.org)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE wishlist_items SET deleted_at=now() WHERE wishlist_id=$1")
+        .bind(l.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(explore_slugs(&pool, "").await.is_empty(), "no items");
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn explore_general_list_survives_creator_block_but_personal_does_not(pool: PgPool) {
+    let f = fx(&pool).await;
+    let (l, _) = live_list(&pool, &f).await;
+    let u = user(&pool, "個人").await;
+    let mine = wishlist(&pool, u.id, ListOpts::default()).await;
+    item(&pool, mine.id, "禮物", 1).await;
+    sqlx::query("UPDATE users SET blocked_at=now() WHERE id = ANY($1)")
+        .bind(vec![f.owner.id, u.id])
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        explore_slugs(&pool, "").await,
+        vec![l.slug.trim().to_string()]
+    );
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn explore_type_filter_relief_only_general(pool: PgPool) {
+    let f = fx(&pool).await;
+    let (l, _) = live_list(&pool, &f).await;
+    let u = user(&pool, "個人").await;
+    let mine = wishlist(&pool, u.id, ListOpts::default()).await;
+    item(&pool, mine.id, "禮物", 1).await;
+    assert_eq!(
+        explore_slugs(&pool, "?type=relief").await,
+        vec![l.slug.trim().to_string()]
+    );
+    assert_eq!(
+        explore_slugs(&pool, "?type=registry").await,
+        vec![mine.slug.trim().to_string()]
+    );
 }
 
 async fn support_item_for(pool: &PgPool, tok: &str, wl: Uuid, slug: &str) -> StatusCode {

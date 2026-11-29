@@ -7,9 +7,12 @@ const orgsOn = await useOrgsEnabled()
 useSeoMeta({ title: () => t('guest.explore.seoTitle'), description: () => t('guest.explore.seoDesc') })
 // personal 與舊 registry 同為「心願清單」
 const typeLabel = (k: string) => t(k === 'relief' ? 'guest.explore.type.relief' : 'guest.explore.type.wishlist')
+// 類型篩選：'' = 全部、'relief' = 只看公益清單（組織清單；救災據點不在探索頁）
+const kind = ref<'' | 'relief'>('')
 const { data, error, refresh } = await useAsyncData(
   'explore',
-  () => $fetch<any>(`${apiBase}/api/v1/public/wishlists`),
+  () => $fetch<any>(`${apiBase}/api/v1/public/wishlists`, { query: kind.value ? { type: kind.value } : undefined }),
+  { watch: [kind] },
 )
 // 「載入更多」接在第一頁後面；重抓時清掉
 const extra = ref<any[]>([]), extraNext = ref<number | null | undefined>(undefined), busy = ref(false), moreErr = ref(false)
@@ -19,7 +22,7 @@ const next = computed(() => extraNext.value !== undefined ? extraNext.value : da
 async function more() {
   busy.value = true; moreErr.value = false
   try {
-    const r = await $fetch<any>(`${apiBase}/api/v1/public/wishlists`, { query: { page: next.value } })
+    const r = await $fetch<any>(`${apiBase}/api/v1/public/wishlists`, { query: { page: next.value, type: kind.value || undefined } })
     extra.value = [...extra.value, ...r.wishlists]; extraNext.value = r.next_page
   } catch { moreErr.value = true } finally { busy.value = false }
 }
@@ -30,6 +33,9 @@ async function more() {
   <main class="g-wrap g-wide">
     <h1 class="x-h1">{{ $t('guest.explore.heading') }}</h1>
     <NuxtLink v-if="orgsOn" :to="localizedPath('/e', $i18n.locale)" class="g-banner x-relief"><b>{{ $t('guest.relief.banner') }}</b>・{{ $t('guest.relief.bannerBody') }}<UiIcon name="arrow-right" :size="24" /></NuxtLink>
+    <div v-if="orgsOn" class="g-chips" role="group" :aria-label="$t('guest.explore.typeAria')">
+      <button v-for="o in [{ v: '', t: $t('guest.explore.all') }, { v: 'relief', t: $t('guest.explore.type.relief') }]" :key="o.v" class="g-btn ghost sm" :class="{ on: kind === o.v }" :aria-pressed="kind === o.v" @click="kind = o.v as '' | 'relief'">{{ o.t }}</button>
+    </div>
     <div v-if="error" class="g-center"><h1>{{ $t('guest.loadFailed') }}</h1><button class="g-btn" @click="refresh()">{{ $t('guest.reload') }}</button></div>
     <div v-else-if="!list.length" class="g-center g-mute">{{ $t('guest.explore.empty') }}</div>
     <div v-else class="g-grid">
@@ -38,7 +44,10 @@ async function more() {
         <NuxtLink :to="localizedPath(`/s/${w.slug}`, $i18n.locale)" class="x-title">{{ w.title }}</NuxtLink>
         <p class="g-mute">
           {{ typeLabel(w.type) }}・{{ $t('guest.explore.itemCount', { n: w.item_count }, w.item_count) }}<template v-if="w.event_date">・{{ w.event_date }}</template>
-          <template v-if="w.owner?.display_name">{{ $t('guest.explore.by') }}
+          <template v-if="w.org?.name">{{ $t('guest.explore.by') }}
+            <NuxtLink v-if="orgsOn" :to="localizedPath(`/o/${w.org.slug}`, $i18n.locale)">{{ w.org.name }}</NuxtLink><template v-else>{{ w.org.name }}</template>
+          </template>
+          <template v-else-if="w.owner?.display_name">{{ $t('guest.explore.by') }}
             <NuxtLink v-if="w.owner.handle" :to="`/u/${w.owner.handle}`">{{ w.owner.display_name }}</NuxtLink><template v-else>{{ w.owner.display_name }}</template>
           </template>
         </p>
@@ -64,6 +73,7 @@ html:lang(vi) .x-h1{line-height:1.18}
 .x-relief:hover{background:var(--bg-alt)}
 .x-relief:hover .ui-icon{transform:translateX(6px)}
 @media (max-width:767px){.x-relief{font-size:14px;padding:12px 16px 12px 24px}.x-relief b{font-size:17px}}
+.g-chips{margin:0 0 32px}
 .g-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:32px 24px}
 .x-card{display:flex;flex-direction:column;padding:0;background:var(--card)}
 .x-card>:not(.x-cv){margin-left:16px;margin-right:16px}

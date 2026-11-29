@@ -150,3 +150,30 @@ test('公益清單：與救災據點並列於主控台；救災據點建立表�
     await shot(p, 'relief-new.png')
   } finally { await ctx.close() }
 })
+
+test('公益清單：探索頁用「公益清單」篩選看得到、卡片顯示組織名、點進分享頁', async ({ browser }) => {
+  const o = await mkOrg('genexp', { permit: false })
+  const title = `E2E 探索公益清單 ${uid()}`
+  const slug = sql(`INSERT INTO wishlists (owner_id, type, status, slug, title, visibility, org_id, site_address, site_status)
+    VALUES ('${o.userId}', 'relief', 'active', substr(md5(random()::text), 1, 10), '${title}', 'public', '${o.org}', '花蓮縣光復鄉中山路一號', 'active') RETURNING slug`).split('\n')[0]!.trim()
+  sql(`INSERT INTO wishlist_items (wishlist_id, title, qty_needed, category, urgency) SELECT id, '白米', 5, 'food', 'high' FROM wishlists WHERE slug = '${slug}'`)
+  const vctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const v = await vctx.newPage()
+  try {
+    // 新清單是 created_at 最新，篩選後一定在第一頁最前；API 有 10 秒快取，所以重載到出現為止
+    await expect(async () => {
+      await v.goto('/explore')
+      await v.getByRole('button', { name: '公益清單', exact: true }).click()
+      await expect(v.getByRole('link', { name: title })).toBeVisible({ timeout: 2000 })
+    }).toPass({ timeout: 30000 })
+    const card = v.locator('article', { has: v.getByRole('link', { name: title }) })
+    await expect(card).toContainText(o.name)
+    await expect(card).not.toContainText(o.u.name) // 不露出建立者
+    await expect(card.getByRole('link', { name: o.name })).toHaveAttribute('href', `/o/${o.slug}`)
+    // 篩選只剩公益清單：個人清單的類型標籤「心願清單」不會出現
+    await expect(v.locator('article', { hasText: '心願清單' })).toHaveCount(0)
+    await shot(v, 'explore-general.png')
+    await card.getByRole('link', { name: title }).click()
+    await expect(v).toHaveURL(new RegExp(`/s/${slug}$`))
+  } finally { await vctx.close() }
+})
