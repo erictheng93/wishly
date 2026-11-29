@@ -285,6 +285,7 @@
       "permitLabel": "Izin penggalangan",
       "permitExpiredOpt": "kedaluwarsa",
       "permitResumeHint": "Ganti ke izin yang berlaku agar lokasi yang dijeda bisa dilanjutkan",
+      "fundingNoRefundHint": "Menjeda atau mengakhiri penerimaan tidak otomatis mengembalikan poin yang sudah diikrarkan untuk item urunan yang belum mencapai target. Donatur dapat menariknya sendiri; jika urunan gagal mencapai target, poin juga dikembalikan otomatis setelah masa pilihan 7 hari sesudah batas waktu berakhir.",
       "evEditTitle": "Edit peristiwa bantuan",
       "evSave": "Simpan",
       "evSaving": "Menyimpan…",

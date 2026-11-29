@@ -285,6 +285,7 @@
       "permitLabel": "劝募许可",
       "permitExpiredOpt": "已到期",
       "permitResumeHint": "改选有效的许可后，已暂停的据点即可恢复运营",
+      "fundingNoRefundHint": "暂停或结束收件，不会自动退回众筹品项已收到、尚未达标的赞助点数。赞助者可自行撤回；未达标的众筹在截止后 7 天选择期结束，也会自动退回。",
       "evEditTitle": "编辑救灾事件",
       "evSave": "保存",
       "evSaving": "保存中…",

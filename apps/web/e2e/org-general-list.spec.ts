@@ -59,6 +59,13 @@ test('公益清單：無許可組織建立 → 加品項 → 上線 → 訪客�
     await expect(p.locator('select[name=site_status]')).toBeVisible()
     await expect(p.getByText('清單狀態')).toBeVisible()
     await expect(p.getByText('據點狀態')).toHaveCount(0)
+    // 只有數量品項：不顯示「暫停不退贊助點數」說明；加眾籌品項後才顯示
+    await expect(p.getByText('不會自動退回眾籌品項已收到')).toHaveCount(0)
+    const dl = new Date(Date.now() + 7 * 864e5).toISOString()
+    const cf = await o.u.api.post(`wishlists/${wid}/items`, { data: { title: '眾籌輪椅', funding_mode: 'crowdfund', target_points: 500, funding_deadline: dl, priority: 'medium', category: 'food', urgency: 'high' } })
+    expect(cf.status(), await cf.text()).toBe(201)
+    await p.reload()
+    await expect(p.getByText('不會自動退回眾籌品項已收到')).toBeVisible()
     await shot(p, 'general-edit.png')
     // 收件人電話建立後可改：先看到舊遮罩值，改完重新整理看到新遮罩值（欄位留空 = 不修改姓名）
     await expect(p.getByText('目前：王*明／0912***678')).toBeVisible()
