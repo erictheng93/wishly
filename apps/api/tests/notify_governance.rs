@@ -328,3 +328,35 @@ async fn staff_digest_routes_counts_by_role(pool: PgPool) {
     );
     assert!(!body.contains("退款"), "{body}");
 }
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn staff_digest_counts_overdue_orgs(pool: PgPool) {
+    init();
+    let admin = staff(&pool, "admin").await;
+    let o = user(&pool, "o").await;
+    // 一筆 6 天前送審（逾期）、一筆剛送審
+    for (slug, days) in [("aaaaaaaaaa", 6), ("bbbbbbbbbb", 0)] {
+        sqlx::query("INSERT INTO organizations(slug,legal_name,display_name,org_type,tax_id,registration_no,authority,rep_name,contact_name,contact_phone_enc,public_email,verification_status,submitted_at,created_by)
+                     VALUES($1,'a','a','association',translate(left($1,8),'ab','12'),'R','內政部','王','王','\\x00','o@example.com','pending', now() - make_interval(days => $2), $3)")
+            .bind(slug).bind(days).bind(o.id).execute(&pool).await.unwrap();
+    }
+    assert_eq!(notify_jobs::staff_digest_tick(&pool).await.unwrap(), 1);
+    let p: serde_json::Value = sqlx::query_scalar(
+        "SELECT payload FROM notifications WHERE user_id=$1 AND kind='staff.digest'",
+    )
+    .bind(admin.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (p["orgs"].as_i64(), p["orgs_overdue"].as_i64()),
+        (Some(2), Some(1))
+    );
+    let (_, body) = notify::render_lang(notify::Lang::En, "staff.digest", "", &p);
+    assert!(
+        body.contains("organizations to review 2 (1 overdue)"),
+        "{body}"
+    );
+    let (_, body) = notify::render_lang(notify::Lang::Zh, "staff.digest", "", &p);
+    assert!(body.contains("待審組織 2 (1 件逾期)"), "{body}");
+}
