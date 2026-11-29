@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loginBrowser, memberClaim, registerUser, sql, uid, type User } from './helpers'
@@ -177,6 +177,17 @@ test('主控台「接下來」與 QR 實收：據點建立後掃描預填、送�
   await expect(p.getByRole('dialog')).toHaveCount(0)
   await dp.reload()
   await expect(dp.getByText('據點已確認收到物資')).toBeVisible()
+
+  // 匯出 CSV：含表頭與剛登記的實收，且不含任何 UUID（認領編號）
+  await p.goto(`/orgs/${orgId}/sites/${wid}/receipts`)
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.getByTestId('export-csv').click()])
+  expect(dl.suggestedFilename()).toMatch(/^receipts-.+-\d{8}\.csv$/)
+  const csv = readFileSync((await dl.path())!, 'utf8')
+  expect(csv.startsWith('﻿據點,品項,數量,登記時間,登記者,備註,狀態\r\n')).toBe(true)
+  expect(csv).toContain(',瓶裝水,1,')
+  expect(csv).toContain(',有效\r\n')
+  expect(csv).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)
+  await shot(p, 'receipts-export')
 
   // 格式錯誤的 query：顯示錯誤、不靜默
   await p.goto(`/orgs/${orgId}/sites/${wid}/receipts?claim=abc&item=${itemId}&qty=1`)
