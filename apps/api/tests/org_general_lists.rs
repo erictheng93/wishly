@@ -192,6 +192,33 @@ async fn coordinator_creates_general_list_volunteer_cannot(pool: PgPool) {
     assert_eq!(diff["org_id"], json!(f.org));
 }
 
+/// 公益清單分支沒有許可查詢可間接擋住未認證組織，要直接驗 verified
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn unverified_org_cannot_create_general_list(pool: PgPool) {
+    let mut f = fx(&pool).await;
+    for status in ["draft", "pending", "rejected"] {
+        f.org = org(&pool, f.owner.id, status).await;
+        member(&pool, f.org, f.coord.id, "coordinator").await;
+        let (s, v) = create_general(&pool, &f, &f.coord.token).await;
+        assert_eq!(
+            (s, v["code"].as_str()),
+            (StatusCode::FORBIDDEN, Some("ORG_NOT_VERIFIED")),
+            "{status} {v}"
+        );
+    }
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM wishlists WHERE type='relief'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+    f.org = org(&pool, f.owner.id, "verified").await;
+    member(&pool, f.org, f.coord.id, "coordinator").await;
+    assert_eq!(
+        create_general(&pool, &f, &f.coord.token).await.0,
+        StatusCode::CREATED
+    );
+}
+
 #[sqlx::test(migrations = "../../db/migrations")]
 async fn create_event_requires_an_approved_permit(pool: PgPool) {
     let f = fx(&pool).await;

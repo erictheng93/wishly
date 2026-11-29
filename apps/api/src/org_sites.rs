@@ -158,6 +158,21 @@ async fn create(
                 Some(_) => return Err(AppError::problem(409, "PERMIT_INVALID", "許可尚未核准")),
             }
             lock_event(&mut *tx, event).await?;
+        } else {
+            // 公益清單沒有許可查詢可間接擋住未認證組織，改直接驗 verified（不加鎖：草稿不上線，上線時 relief_publishable 會在鎖下重驗）
+            let verified: bool = sqlx::query_scalar(
+                "SELECT verification_status = 'verified' FROM organizations WHERE id = $1",
+            )
+            .bind(org)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !verified {
+                return Err(AppError::problem(
+                    403,
+                    "ORG_NOT_VERIFIED",
+                    "組織通過審核後才能建立公益清單",
+                ));
+            }
         }
         // 上限檢查併進 INSERT（不多一次往返）。已持有的鎖只有事件 FOR SHARE，並行建立互不互斥，
         // 所以上限是軟性的：並行時可能多出幾筆，不為此升級鎖
