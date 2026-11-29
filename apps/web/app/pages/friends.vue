@@ -161,7 +161,7 @@ const price = (n: number) => `NT$ ${n.toLocaleString('en-US')}`
           <div class="c-row fr-who">
             <span class="fr-ava" aria-hidden="true">{{ initial(e.owner.display_name) }}</span>
             <div class="c-grow">
-              <NuxtLink :to="profilePath(e.owner)"><strong>{{ e.owner.display_name }}</strong></NuxtLink>
+              <NuxtLink :to="e.org_slug ? localizedPath(`/o/${e.org_slug}`, $i18n.locale) : profilePath(e.owner)"><strong>{{ e.owner.display_name }}</strong></NuxtLink>
               <template v-if="e.kind === 'delivered'"> {{ $t('me.friends.delivered') }}</template>
               <template v-else-if="e.wishlist.is_new"> {{ $t('me.friends.newList') }}〈{{ e.wishlist.title }}〉</template>
               <template v-else> {{ $t('me.friends.added', { n: e.new_items }) }}〈{{ e.wishlist.title }}〉</template>
