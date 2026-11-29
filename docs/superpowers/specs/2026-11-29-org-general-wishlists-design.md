@@ -2,390 +2,450 @@
 
 日期：2026-11-29
 
-狀態：**草案，待核可**。第 7 節的待決定事項拍板前，第 6 節只有第一期可以開工。
+狀態：**定案**（決策者已核可方向與 §2 的決定；實作計畫另立）。
 
-延伸自 `2026-10-27-org-relief-registration-design.md`（下稱「救災規格」）。本文只寫差異；組織申請、審核、成員、許可、事件的規則都沿用救災規格。
+延伸自 `2026-10-27-org-relief-registration-design.md`（下稱「救災規格」）。本文只寫差異；組織申請、審核、成員、事件的規則沿用救災規格，許可的部分以 §2 為準。
+
+文中的 `file:line` 都已對照 `main` 6039763（PR #254 合併後）。實作前仍要重新定位，因為這幾個檔案改得很頻繁。
 
 ## 1. 意圖
 
-**服務對象**：已經通過 Wishly 認證的公益組織，需求是常態性的、跟災害無關。例如育幼院的日常物資、動保團體的飼料和醫療耗材、食物銀行的常態募集。
+**服務對象**：已通過 Wishly 認證的公益組織，需求是常態的、跟災害無關。例如育幼院的日常物資、動保團體的飼料和醫療耗材、食物銀行的常態募集。這類組織很多沒有勸募許可。
 
-**現在為何用不了**：組織清單在資料庫和程式裡都等於救災據點。
-
-- CHECK `wishlists_relief_site`：`type='relief'` 若且唯若 `org_id / event_id / permit_id / site_address / site_status` 五欄都有值；非 relief 這五欄必須全是 NULL（`db/migrations/0041_orgs_relief.sql:124-128`）。所以組織清單一定要掛一個救災事件和一張勸募許可。
-- 唯一的建立入口 `POST /orgs/{id}/sites` 把 `event_id` 與 `permit_id` 當必填（`apps/api/src/org_sites.rs:115-120`），寫死 `type='relief'`（`org_sites.rs:145-146`）。`POST /wishlists` 拒絕 relief（`wishlists.rs:481-486`），只能建出 `org_id IS NULL` 的個人清單。
-- 現在唯一的變通做法是捏造一個「事件」來掛清單。這會污染 `/e` 事件列表，也違反救災規格 §5.3 對事件的定義（地震、颱風、水災、火災、其他，`0041:101`）。
+**現在為何用不了**：
+- 組織清單在資料庫裡等於救災據點。CHECK `wishlists_relief_site` 規定 `type='relief'` 若且唯若 `org_id / event_id / permit_id / site_address / site_status` 五欄都有值（`db/migrations/0041_orgs_relief.sql:124-128`）。
+- 唯一的建立入口 `POST /orgs/{id}/sites` 要求 `event_id` 與 `permit_id`（`apps/api/src/org_sites.rs:118-123`）。
+- 組織送審要至少一張許可（`orgs.rs:481-491`），通過審核要一張有效許可（`org_admin.rs:182-196`，409 `PERMIT_REQUIRED`）。
+- 唯一的變通是捏造一個「事件」，這會污染 `/e`。
 
 **成功的樣子**：
-- 已認證組織的 coordinator 不必選事件，就能建立、發布、暫停、關閉一份常態清單。捐助者的認捐體驗和救災據點一樣（要登入、防超賣、不顯示捐助者姓名）。
-- 組織被撤銷認證時，這類清單和救災據點用同一套規則下架與恢復。
-- 現有的救災流程、救災測試與 mutant 都不需要改語意。
+- 已認證組織的 coordinator 不選事件、不綁許可，就能建立、發布、暫停、關閉一份常態清單。
+- 捐助體驗和救災據點相同：要登入、防超賣、不顯示捐助者姓名、顯示組織而非個人。
+- 組織被撤銷認證時，公益清單和救災據點用同一套規則下架與恢復。
+- 救災據點的既有行為與測試不變。
 
-## 2. 目標、非目標、反目標
+## 2. 決定
+
+### 2.1 決策者的決定（不可更動）
+
+1. **採方案 B**：不新增型別。公益清單就是 `type='relief'`、屬於組織、`event_id` 與 `permit_id` 皆為 NULL 的清單。`site_address`、`site_status` 照舊必填。理由：要改的地方約為新型別的三分之一；而且漏改時，結果是擋下（404、不列出），不是放行（撤銷後繼續收件、外洩建立者個人名字）。取捨見 §4。
+2. **不綁勸募許可**：公益清單的 `permit_id` 為 NULL。
+3. **沒有勸募許可的組織也可以通過認證**，由平臺管理員審核。送審與通過時的許可檢查要放寬。這類組織只能開公益清單；開救災據點仍須有效許可，既有檢查不變。前端申請流程的許可改成選填，並說明沒有許可就不能開救災據點。
+4. **允許眾籌品項**。只多出收件地址這條線，見 §9。
+5. **捐助者端比照救災**：不顯示捐助者姓名、不可驚喜、固定公開、顯示組織而非個人。方案 B 下這些既有約束自動適用，逐條對應見 §8。
+6. **獨立功能開關** `CHARITY_LISTS_ENABLED`：production 預設關，dev/test 開，寫法比照 `ORGS_ENABLED`。可以只開救災。
+7. **組織被撤銷認證後，據點分享頁維持現狀**（仍回 200、標示未認證），本案不更動。
+8. **「組織清單依賴建立者個人帳號」已另案修完**（PR #253、#254，已在 main），見 §16。
+
+### 2.2 設計者的判斷（可被推翻）
+
+- **開關的範圍**（§6）：同時管「建立無事件清單」與「無許可組織可送審、可通過認證」兩件事。若只管前者，在只開救災時會認證出什麼都不能做的組織。`/public/status` 帶出旗標，供前端隱藏入口。
+- **`event_id` 與 `permit_id` 綁在一起**：兩者必須同為 NULL 或同為非 NULL（§5.1）。這條約束在資料庫層保證「沒有許可就沒有救災據點」，也讓 `permit_id IS NULL` 可以直接當成「公益清單」的判斷。目前沒有「有事件、沒許可」或「有許可、沒事件」的需求。有許可的組織要開常態清單時，也照樣不綁許可（決定 2）。
+- **品項照舊必填 `category` / `urgency`**：不動 trigger `items_relief_shape`（`0041:137-149`），前端 `ItemSheet` 照樣傳 `relief`。現有分類有 `food`、`medical`、`hygiene`、`baby`、`other`，常態物資放得進去；`urgency` 對常態募集也有意義。這樣實收頁、主控台的分類顯示都不用分支。若決策者不要分類，改法是讓 trigger 只在 `event_id IS NOT NULL` 時要求，並同步調整 `wishlists.rs:1907` 的 `apply_relief`。
+- **建立入口沿用 `POST /orgs/{id}/sites`**，不新增端點（§7.1）。
+- **建立事件要求組織至少有一張已核准的許可**（§7.1 末項）。否則無許可的組織可以建立事件，並以 slug 公開事件頁（`public.rs:589-` 不要求事件下有上線據點）。
+- **`site.paused` 不新增 kind**，payload 帶 `general` 旗標切換文案（§7.6）。
+
+## 3. 目標、非目標、反目標
 
 **目標**
-- 已認證組織可以建立「公益清單」：不掛事件，固定 public。品項是 quantity，眾籌另議（§7-2）。
-- 公益清單和救災據點共用擁有權（`can_manage_wishlist`）、組織撤銷與恢復、帳號刪除時的移交、組織稽核和組織主控台。
-- 公益清單出現在 `/s/{slug}` 和 `/o/{slug}`，之後再出現在探索頁（§6 第四期）。
+- 已認證組織可以建立公益清單：沒有事件、沒有許可、固定公開。品項可以是 quantity 或 crowdfund。
+- 公益清單和救災據點共用擁有權（`can_manage_wishlist`）、撤銷與恢復、帳號刪除時的移交、組織稽核、主控台和實收。
+- 公益清單出現在 `/s/{slug}` 與組織公開頁 `/o/{slug}`。
 
 **非目標（本版不做）**
-- 物資分類 / 緊急度（`category` / `urgency`）用在公益清單上。現有分類是災害取向（`0041:133`）。
-- 公益清單之間的彙總頁，或任何類似事件頁的聚合。
-- 定期 / 週期性需求（例如每月自動補量）。
-- 組織金流、捐款收據（救災規格 §2.2-7 第二段，範圍不變）。
-- 永久刪除組織清單：維持現行 422 `NOT_APPLICABLE`（`wishlists.rs:1208-1214`）。
+- 公益清單進探索頁（第一期不出現；要不要納入見 §11）。
+- 公益清單的彙總頁，或任何類似事件頁的聚合。
+- 定期或週期性需求（例如每月自動補量）。
+- 組織金流、捐款收據（範圍同救災規格 §5.5）。
+- 永久刪除組織清單：維持 422 `NOT_APPLICABLE`（`wishlists.rs:1211`）。
+- 撤銷後分享頁的行為（決定 7）。
 
-**反目標（就算功能能動也算失敗）**，延續救災規格 §3：
-- 未認證或已撤銷組織的公益清單出現在 `/s`、`/o`、探索頁、sitemap，或成為支持品項的目標。
-- 公益清單在任何公開回應裡顯示建立者個人的名字或 handle。現在只有 relief 會隱藏建立者（`public.rs:489`），探索頁一律 JOIN `users` 取 `display_name`（`public.rs:182-186`）。
-- 組織端看到捐助者身分或捐助明細（D58）。現有主控台只回彙總數字（`org_sites.rs:221`）。
-- 眾籌款項以現金流到組織（採購單寄到清單地址，錢不經組織）。
-- 公益清單出現在建立者的個人頁、個人儀表板、生日通知、好友動態。這些查詢現在靠 `org_id IS NULL` 排除組織清單，必須維持（見盤點表「不受影響」）。
+**反目標（就算功能能動也算失敗）**
+- 公益清單出現在任何救災事件頁或事件列表（`/e`、`/public/relief-events*`）。
+- 建立者個人的名字或 handle 出現在任何公開回應：分享頁、組織頁、探索頁、sitemap、捐助者個人頁、好友動態、支持品項的摘要。
+- 無許可的組織開出救災據點，或任何 `event_id` 有值、`permit_id` 為 NULL 的清單存在。
+- 組織被撤銷後，公益清單仍是 active、仍可認捐、仍可當支持品項的目標。
+- 成員的個人預設收件地址被寫進組織清單，讓採購單寄到個人家。
+- 組織端看到捐助者身分或明細（D58）。
 
-## 3. 限制
+## 4. 考慮過的做法
 
-- **1 vCPU VPS**：新增的公開條件要併進原本的那一句 SQL（`LIVE_SITE` 風格的子查詢條件），不可在請求裡多一次往返查組織狀態。`slug` 參數一律 `$1::bpchar`。
-- **鎖序**：組織相關的寫入固定 `organizations`（FOR UPDATE / FOR SHARE）→ `wishlists` → `wishlist_items` → `claims`（`org_sites.rs:31`、`wishlists.rs:1099-1100`、`account.rs:340-341`）。公益清單不碰 `relief_events`，所以不新增鎖，只是走既有的前綴。
-- **CDN**：`/public/wishlists/{slug}`、`/public/orgs/{slug}`、`/public/wishlists`（探索頁）都會被快取、不可讀 cookie（`public.rs:100`、`public.rs:506`）。公益清單的可見性只能由資料列本身與組織狀態推導。
-- **mutant 回歸**：改到鎖或併發 SQL 時，要在 `scripts/mutate.py` 補 mutant，並確認全部 killed。現有 mutant 用原文錨點定位（`scripts/mutate.py:272-297`，錨點必須在函式內唯一），所以改寫被錨定的字串時，要同步更新錨點。
-- **既有資料相容**：現有列只有 personal / registry（org 欄位全為 NULL）和 relief（五欄齊全）兩種形狀。新 CHECK 必須讓這兩種形狀照樣通過。`wishlist_type` 新增 enum 值不能在同一個交易裡使用（`0056_support_mode.sql:1`），所以要拆成兩個 migration。 sqlx 每個 migration 檔各自一個交易，比照 0056 / 0057 的拆法。
-- **`ORGS_ENABLED`**：production 目前關閉（`config.rs:36-37,237`）。`/api/v1/orgs/*` 等前綴由 `orgs_gate` 在關閉時回 404（`lib.rs:305-332`）。
+先淘汰兩個：
+- **D：成員用個人帳號開個人清單，再掛組織徽章**。擁有權綁在個人身上，撤銷時不下架，帳號刪除時不移交，組織內容還會出現在個人頁。
+- **E：另開 `org_programs` 表**。認捐、眾籌、SSE、通知、稽核、CDN 都以 `wishlists` 為中心，等於重寫一套。
 
-## 4. 做法比較
+剩下三個都以 `wishlists` 列表示公益清單：
 
-### 4.0 淘汰的方案
+| | A：新型別 `type='charity'` | **B：relief 的 event / permit 可為 NULL（採用）** | C：`org_id` 可出現在 personal 清單 |
+|---|---|---|---|
+| migration | enum + 重建 CHECK + 三條形狀 CHECK + trigger 分支 | 重建 CHECK + 一條配對 CHECK + trigger 的許可檢查條件化 | 放寬 CHECK + 新 CHECK，`site_status` 必須 NULL |
+| 後端要改的條件 | 約 27 處、9 個檔 | 約 10 處、6 個檔（不含開關） | 和 A 相當，另加 `site_status` 問題 |
+| 漏改的後果 | **放行**：撤銷後仍收件、露出建立者名字、暫停中仍可被支持、個人地址進採購單、500 | 多半是**擋下**：上線或恢復 404、組織頁不列、恢復時停在草稿，測試會先發現 | 放行（同 A） |
+| 型別語意 | 清楚，探索篩選、後台統計分得開 | relief 不再保證有事件；後台統計會把公益清單算進 relief | `personal` 實際屬於組織，最混亂 |
 
-- **D：組織用成員的個人帳號開個人清單，再掛組織徽章**。不需要改 schema，但擁有權綁在個人身上：成員離職後還管得到清單，帳號刪除時清單不會移交（移交只處理 `org_id IS NOT NULL`，`account.rs:351-357`）。撤銷認證時清單也不會下架。直接違反反目標「組織內容出現在個人頁」（`profiles.rs:284` 只排除 `org_id IS NOT NULL`）。
-- **E：另開一張 `org_programs` 表**。認捐、眾籌、SSE、通知、稽核、CDN 全都以 `wishlists` 為中心（例如 `claims.rs:52`、`notify.rs:80-95`），等於重寫一套。
+**為什麼草案原本建議的 A 被推翻**：草案假設「保留 `site_status` 就能讓暫停通知、撤銷、實收等既有路徑不改就能用」。查證發現，現有程式判斷組織清單時大多寫死 `type = 'relief'`，不是 `org_id IS NOT NULL`。例如撤銷降級 `org_admin.rs:230`、隱藏建立者 `public.rs:489`、探索頁排除 `public.rs:191`、支持目標 `support.rs:13-16`、地址檢查 `wishlists.rs:1662`、上線 trigger `0041:154`。新型別會被這約 27 處靜默略過，而且方向都是放行。查證時用臨時測試實際驗過：撤銷後新認捐回 201、`/s` 回傳建立者名字、暫停中的清單可被支持、PATCH `visibility=private` 回 500。
 
-剩下三個方案都以 `wishlists` 列表示公益清單，差別在型別怎麼標示、要不要沿用據點機制。
+B 的代價是失去「relief 一定有事件」的不變式，所以本文 §7 逐處列出每個假設事件或許可存在的地方。
 
-### 4.1 方案 A：新增清單型別 `type='charity'`
+## 5. 資料模型
 
-**資料模型**
-- `0085`：`ALTER TYPE wishlist_type ADD VALUE 'charity';`
-- `0086`：DROP 舊的 `wishlists_relief_site`，用**同名**重建（測試以名稱比對，`tests/org_schema.rs:42-46`），改成三種形狀：
+### 5.1 Migration `0085_org_general_lists.sql`
+
+目前最大號是 `0084_system_notices_zh_hans.sql`。單一檔案即可，不涉及 enum，不必拆成兩個 migration。
 
 ```sql
-CHECK (CASE type
-  WHEN 'relief'  THEN org_id IS NOT NULL AND event_id IS NOT NULL AND permit_id IS NOT NULL
-                      AND site_address IS NOT NULL AND site_status IS NOT NULL
-  WHEN 'charity' THEN org_id IS NOT NULL AND event_id IS NULL AND permit_id IS NULL   -- permit 見 §7-1
-                      AND site_address IS NOT NULL AND site_status IS NOT NULL
-  ELSE org_id IS NULL AND event_id IS NULL AND permit_id IS NULL AND site_address IS NULL AND site_status IS NULL END)
+-- 公益清單：type='relief'、屬於組織、event_id 與 permit_id 皆為 NULL（spec 2026-11-29-org-general-wishlists-design）
+ALTER TABLE wishlists DROP CONSTRAINT wishlists_relief_site,
+  ADD CONSTRAINT wishlists_relief_site CHECK (
+    (type = 'relief') = (org_id IS NOT NULL AND site_address IS NOT NULL AND site_status IS NOT NULL)
+    AND (type = 'relief' OR (org_id IS NULL AND event_id IS NULL AND permit_id IS NULL
+                             AND site_address IS NULL AND site_status IS NULL))),
+  -- 救災據點必有事件與許可；公益清單兩者皆無。也是「無許可不能開救災據點」的 DB 保證
+  ADD CONSTRAINT wishlists_relief_event_permit CHECK ((event_id IS NULL) = (permit_id IS NULL));
 ```
 
-  另加 `wishlists_charity_shape CHECK (type <> 'charity' OR (visibility = 'public' AND NOT surprise_mode AND NOT show_claimer_names))`，對應 relief 的 `wishlists_relief_public`、`wishlists_surprise_not_relief`、`wishlists_relief_no_names`（`0041:129`、`0001_mvp.sql:135,138`）。
-- `CREATE OR REPLACE FUNCTION wishlists_relief_publish()`：加一個 charity 分支。`status='active' AND site_status='active'` 時只驗組織 verified；觸發條件沿用 `0041:154-161` 的「只在上線、恢復營運、換組織時檢查」。
-- `items_relief_shape` 不改：非 relief 品項本來就強制 `category/urgency IS NULL`（`0041:143`），公益清單自動適用「非目標：不用分類」。
+- 名稱維持 `wishlists_relief_site`，因為 `tests/org_schema.rs:42-46` 以名稱比對。
+- 既有資料只有兩種形狀：個人清單（五欄全 NULL）與救災據點（五欄齊全），兩條新約束都成立，所以**不需要回填**。
+- 回滾：在沒有公益清單之前，DROP 兩條約束，再重建 0041 的原式。
 
-**公益清單保留 `site_status` 和 `site_address`**，這是刻意的。`site_status` 讓下面這些既有路徑不改就能用：認捐閘門 `claims::site_gate`（`claims.rs:386-`，非 NULL 才擋）、帳號刪除關閉清單時寫入的 `site_status='closed'`（`account.rs:380`，若 charity 規定 `site_status IS NULL` 會撞 CHECK，帳號刪除整筆失敗）、實收登記把 `site_status` 解碼成非空字串（`org_receipts.rs:87`）、主控台狀態徽章（`pages/orgs/[id]/index.vue:127`）、`/s` 的暫停橫幅（`pages/s/[slug].vue:87,268`）、`enqueue_site_paused`。`site_address` 是公開的收件地址：quantity 品項需要讓捐助者知道寄到哪裡，而個人清單的 `shipping_addresses` 永不對外（`sealed.rs:1`）。這點沿用救災規格 §5.4「組織集散站地址公開、不加密」。
+**上線 trigger**：用 `CREATE OR REPLACE FUNCTION wishlists_relief_publish()` 重寫 `0041:152-171`。觸發條件與「只在上線、恢復營運、換許可、換組織時檢查」那段跳過邏輯不變。只把許可檢查（`0041:165-168`）改成：
 
-**要改的程式**：見盤點表 §9 中標「A」的列，後端 10 個檔、前端 8 個檔。主要是把「是否為組織清單」的判斷從 `type == "relief"` 拆成兩個述詞：`org_list`（= `org_id IS NOT NULL`，管擁有權、隱藏建立者、地址同步、撤銷）和 `relief`（管事件、許可）。
-**鎖序**：不變。上線時 `organizations FOR SHARE → wishlists`，沿用 `relief_publishable` 的前半段（`wishlists.rs:1097-1104`）。撤銷時 `organizations FOR UPDATE → wishlists`，沿用 `org_admin.rs:230`。
-**新 mutant**：`charity-publish-org-lock`、`org-revoke-demotes-charity`、`charity-restore-no-permit`、`check-charity-shape`。`check-relief-site` 要從 0041 改指向 0086，否則 0041 的 CHECK 被 DROP 後，這個 mutant 會變成存活（`scripts/mutate.py:146`）。
-**公開頁 / CDN**：`/s` 沿用 relief 的 `extend_site`（event、permit 回 null，前端已經用 `v-if` 處理，`pages/s/[slug].vue:250-256`）。`/o` 要加一段公益清單。探索頁第一期要明確排除，第四期再納入（§5.7）。
-**救災回歸風險**：低。relief 的 CHECK 分支、trigger 分支、`LIVE_SITE`、事件和許可程式全都不動，只有撤銷 / 恢復的 SQL 從 `type='relief'` 放寬。
-**遷移與回滾**：新 CHECK 對既有列恆真。回滾：在沒有 charity 列之前，DROP 新 CHECK、重建舊 CHECK。enum 值留著無害（PG 不支援移除 enum 值）。
-**工作量**：中。
+```sql
+IF NEW.permit_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM org_permits WHERE id = NEW.permit_id AND org_id = NEW.org_id
+               AND status = 'approved' AND (now() AT TIME ZONE 'Asia/Taipei')::date BETWEEN valid_from AND valid_to) THEN
+```
 
-### 4.2 方案 B：放寬 relief，讓 `event_id` 可為 NULL（「常態據點」）
+組織 verified 的檢查對公益清單照樣生效，所以這層安全網不需要新分支。
 
-**資料模型**：CHECK 的 relief 分支拿掉 `event_id IS NOT NULL`，其餘不變。常態據點照樣要 `permit_id`、`category/urgency`。
-**要改的程式**：所有假設 relief 一定有事件的地方都要改。
-- `wishlists.rs:836` 和 `wishlists.rs:1089` 的 `w.event_id.ok_or(AppError::NotFound)`：上線、恢復營運會 404。
-- 組織公開頁的據點查詢是 `JOIN relief_events e`（inner join，`public.rs:674`），沒有事件的據點會消失，要改 LEFT JOIN，前端 `/o` 也要容忍 `s.event` 為 null（`pages/o/[slug].vue:46`）。
-- 恢復認證的判定：`NOT EXISTS (... e.id = w.event_id ...)` 在 NULL 時恆真，會被判成 `event_unavailable`（`org_admin.rs:314`）。
-- 探索頁排除 `type <> 'relief'`（`public.rs:191`）會把常態據點也排除，要改成 `event_id IS NOT NULL` 才能納入。
-- 品項強制填災害分類（`0041:141`、`wishlists.rs:1904-1936`），常態募集的飼料、尿布只能硬塞 `other`。
+**不改的約束**（都以 `type='relief'` 判斷，B 下自動適用）：
+- `wishlists_relief_public`（`0041:129`）
+- `wishlists_surprise_not_relief`（`0001_mvp.sql:135`）
+- `wishlists_relief_no_names`（`0001_mvp.sql:138`）
+- `items_relief_shape`（`0041:137-149`，見 §2.2）
+- `can_manage_wishlist`（`0041:187-192`）
 
-**鎖序**：不變，但 `lock_event` 的呼叫點都要改成條件式，現有 mutant `site-event-lock`、`site-fields-org-lock` 的錨點會跟著動（`scripts/mutate.py:83-84`）。
-**救災回歸風險**：高。改的全是 relief 的熱路徑（上線、恢復、恢復認證、組織頁）。「relief 一定有事件」這個不變式在測試裡到處被依賴（`tests/relief_*.rs`、`tests/org_*.rs`）。
-**工作量**：小到中。前提是 §7-1 選「綁許可」；若不綁，還要把 `permit_id` 也改成可為 NULL，那所有許可相關路徑（`permit_expiry_tick`、`SITE_STATUS_SQL`、`LIVE_SITE`、`paused_reason`）都要加條件，風險和工作量都比 A 大。
+### 5.2 mutant（`scripts/mutate.py`）
 
-### 4.3 方案 C：`org_id` 可以出現在 personal 清單
-
-**資料模型**：CHECK 的 ELSE 分支允許 `org_id` 有值，其餘四欄仍必須是 NULL；另加 CHECK `org_id IS NULL OR type='relief' OR visibility='public'`。不新增 enum。
-**要改的程式**：和 A 幾乎一樣多。以 `org_id` 判斷的路徑（`MANAGE` `wishlists.rs:282`、帳號刪除移交 `account.rs:344-381`、通知收件人 `notify.rs:89-92`、主控台列表 `org_sites.rs:211`、`uploads.rs:553`）本來就會涵蓋它。以 `type='relief'` 判斷的路徑（隱藏建立者、撤銷、地址同步）要改。差別在：
-- 沒有 `site_status`（ELSE 分支要求 NULL），所以 `account.rs:380` 的 `site_status='closed'` 會撞 CHECK，要改 SQL。「暫停」只能用 `status='closed'` 表達，和個人清單的「結束」混在一起。
-- 「這是公益清單」的判斷變成兩欄述詞 `type <> 'relief' AND org_id IS NOT NULL`，到處都要寫對。`type='personal'` 實際上卻屬於組織，和 PRD D58「類型決定行為」不一致（`docs/01-prd.html:87`）。
-- 探索頁的類型篩選（`?type=`，`public.rs:108-118`）和後台的類型統計（`admin.rs:934`）分不出公益清單。
-
-**工作量**：和 A 差不多，少一個 enum migration，但多了上面幾個隱性分支。
-
-### 4.4 建議
-
-**採方案 A。** 程式改動量和 C 相當，但公益清單有自己的型別：CHECK 可以直接寫出三種形狀，探索頁篩選和後台分析自然分得開。保留 `site_status` 又讓帳號刪除、認捐閘門、暫停通知不用改。B 的程式碼最少，但動到的全是救災熱路徑，而且只有在「綁許可」時才划算；就算 §7-1 決定綁許可，A 也只要加一個 `permit_id NOT NULL` 分支（見 §7-1），不必讓救災據點失去「一定有事件」這個不變式。
-
-## 5. 方案 A 詳細設計
-
-### 5.1 資料模型
-
-如 §4.1。補充：
-- `claim_ttl_hours` 建立時預設 168（我的判斷：常態募集不像救災那麼急，和個人清單的預設 `wishlists.rs:499` 一致；relief 是 48，`org_sites.rs:107`），可以改。
-- `owner_id` 照舊存建立者（NOT NULL）。權限一律看 `can_manage_wishlist`（`0041:187-192`），不看 `owner_id`。
-- 收件資訊：和 relief 一樣，建立時以 `save_address` 把 `site_address` 和收件人寫進 `shipping_addresses`（`org_sites.rs:156-157`），PATCH `site_address` 時同步（`wishlists.rs:943-962`）。眾籌採購讀的是這張表（`points.rs:473`）。
-
-### 5.2 狀態機
-
-`status` × `site_status`，沿用 relief：
-
-| 動作 | 條件 | 結果 |
+| mutant | 動作 | 由哪個測試殺 |
 |---|---|---|
-| 建立 | 組織 verified、角色 ≥ coordinator | `status=draft`、`site_status=active` |
-| 上線 | draft → active；組織 verified（應用層 403 `ORG_NOT_VERIFIED`，trigger 是安全網）；至少一個品項（`wishlists.rs:839-871`） | 公開 |
-| 暫停 / 恢復 | PATCH `site_status` paused ⇄ active；恢復時重驗組織 | 暫停時不接受新認捐（`SITE_PAUSED`），通知進行中的捐助者 |
-| 結束 | `site_status=closed` 或 `status=closed` | 不接受新認捐 |
-| 封存 | 沿用一般轉移規則（`wishlists.rs:814-823`） | `/s` 404 |
-| 組織被撤銷 | `org_admin::review` 把 active 降為 draft、標 `revoke_paused_at` | 7 天內 `restore` 恢復 |
-| 帳號刪除 | 移交給其他 owner / coordinator，沒人可接就 `closed`（`account.rs:351-381`，不改） | |
-| 永久刪除 | 不提供（422，`wishlists.rs:1208`，不改） | |
+| `check-relief-site`（`mutate.py:147`） | **必須**從 `0041_orgs_relief.sql` 改指 `0085`。不改的話，mutant 拿掉 0041 的 CHECK 後，0085 又把它重建，mutant 會存活 | 既有 `org_schema::relief_site_requires_org_event_permit_address_status` |
+| `check-relief-event-permit`（新增，CHECK 型） | 0085 的 `wishlists_relief_event_permit` | 新 `org_schema::relief_event_and_permit_are_paired` |
+| `org-restore-general-list`（新增） | 拿掉 restore 判定的 `w.permit_id IS NOT NULL AND`（§7.4）。這句 SQL 帶 `FOR UPDATE OF w`，屬於併發相關 SQL | 新 `org_restore::restore_brings_back_general_list` |
 
-沒有事件，所以不會有「事件下架暫停」（`event_paused_at` 恆為 NULL）。沒有許可（§7-1 預設），所以不會有「許可到期暫停」。`paused_reason` 只會是 `revoked` 或 null（手動）。
+mutate 的 CHECK 定位用正則 `\bCONSTRAINT\s+name\s+CHECK\s*\(`（`mutate.py:286`）。0085 裡的 `DROP CONSTRAINT wishlists_relief_site,` 後面接逗號，不會命中，所以 `ADD CONSTRAINT` 那一處是唯一的匹配。
 
-### 5.3 與許可的關係
+以下既有 mutant 的錨點必須保持原文不變。實作時不要改寫這些字串，`scripts/mutate.sh all` 要全數 killed：
+- `relief-publish-org-lock`（`mutate.py:81`，函式名 `relief_publishable` 不改名）
+- `site-fields-org-lock`（`:84`）
+- `site-event-lock`（`:83`）
+- `relief-resume-permit-check`（`:87`）
+- `site-status-stale-guard`（`:88`）
+- `org-restore-paused-only`（`:33`，該行不動，只改 CASE 內兩行）
+- `org-restore-for-update`（`:32`）
+- `cdn-org-revoke`（`:29`）
+- `receipt-*`（`:99-101`）
 
-預設（§7-1 選項一）是不綁許可：`permit_id` 必須是 NULL。組織頁本來就公開組織所有有效許可（`public.rs:659-662`），不受影響。`permit_expiry_tick`、`permit_reminder_tick`、許可撤銷（`relief_events.rs:469-527`、`org_admin.rs:416`）都以 `type='relief'` 或 `permit_id` 篩選，自然略過公益清單。
+## 6. 功能開關
 
-**需要修的地方**：`org_sites::list` 的 `paused_reason` 對所有 `site_status='paused'` 且找不到有效許可的列回 `'permit'`（`org_sites.rs:203-204`）。手動暫停的公益清單會被誤判成「許可失效」，所以要加 `type = 'relief'` 條件。
+- `config.rs`：新增 `charity_lists_enabled: bool`，緊接在 `orgs_enabled`（`:37`）之後。`Config::dev()` 設 `true`（比照 `:190`）。`from_env` 以 `matches!(var("CHARITY_LISTS_ENABLED").as_deref(), Some("true" | "1"))` 讀取（比照 `:237`）。
+- 實際生效值是 `orgs_enabled && charity_lists_enabled`。ORGS 關閉時，`orgs_gate`（`lib.rs:324-332`）本來就讓這些路由回 404。
+- 開關管的三件事。關閉時，每件都退回**今天的行為**：
 
-### 5.4 與組織撤銷 / 恢復的連動
+| 位置 | 開啟 | 關閉 |
+|---|---|---|
+| `org_sites.rs::create` | `event_id` 與 `permit_id` 皆省略 → 建立公益清單 | 既有 422 `REQUIRED /event_id` |
+| `orgs.rs:481-491` 送審 | 不要求許可 | 既有 422 `REQUIRED /permits` |
+| `org_admin.rs:182-196` 通過 | 不要求有效許可 | 既有 409 `PERMIT_REQUIRED` |
 
-- `org_admin.rs:230`：`type = 'relief'` 改成 `type IN ('relief','charity')`。不能整個拿掉 type 條件，因為未來可能有其他組織型別，應該明確列出。
-- `org_admin.rs:83`（staff 看撤銷影響的上線數）和 `reports.rs:287`（檢舉頁的 `live_sites`）同樣放寬。
-- `org_admin.rs:309-316`（恢復判定）：候選條件放寬到兩種型別。許可、事件兩個 `NOT EXISTS` 只在 `w.type = 'relief'` 時判定。`mutate.py:33` 的錨點 `"WHERE w.org_id = $1 AND w.type = 'relief' AND w.revoke_paused_at IS NOT NULL"` 要跟著改。
-- 撤銷 purge 用的是降級列回傳的 slug（`org_admin.rs:230-234`），放寬後公益清單自動被 purge。
+- `/public/status`（`public.rs:45`）加上 `"charity_lists_enabled"`。
+- 已存在的公益清單，在開關關閉後照常顯示、編輯、上線、接受捐助。開關只擋「新增」。已通過認證的無許可組織也維持 verified。從開到關之後，這些組織不能再建新清單，這是刻意的取捨：關閉開關不應該讓線上清單消失。
+- 測試的 config 是全域單例。開關關閉的案例要放在獨立的 test binary（比照 `tests/report_org_gate.rs:9-13`）。**既有的 `tests/org_review.rs:19,67`（`PERMIT_REQUIRED`）與 `tests/org_apply.rs:110-133`（`/permits`）在開關開啟的 dev config 下會失敗**，要搬進這個 binary，或改成斷言新行為並在新 binary 重驗舊行為。
 
-### 5.5 品項規則
+## 7. 後端逐處清單
 
-- `category` / `urgency`：不用（trigger 已強制 NULL）。前端 `ItemSheet` 以 `relief` prop 控制（`ItemSheet.vue:108`），公益清單傳 false 即可。
-- `priority`：沿用個人清單的欄位與顯示（`ItemCard.vue:18` 在沒有 `urgency` 時顯示 high 徽章）。
-- crowdfund：待 §7-2。決定之前，`item_create` / `item_update` 對 charity 清單的 `funding_mode='crowdfund'` 回 422 `NOT_APPLICABLE`。
-- support 品項：沿用（relief 現在也沒有限制）。公益清單可以被支持，也可以支持別人。被支持時的目標條件見 §5.7。
+「漏改」欄標示方向：**擋**＝功能壞掉、測試會發現；**放**＝安全邊界放行。
 
-### 5.6 實收（receipts）
+### 7.1 建立（`org_sites.rs`、`relief_events.rs`）
 
-適用。這是 quantity 物資寄到公開地址後組織登記實收的流程，和救災相同。後端改 `org_receipts.rs:89,165` 與 `public.rs:665` 的 `type = 'relief'`。前端放寬 `pages/me/claims.vue:108-110` 的 QR 與參考碼條件（`type === 'relief'`）。放在第三期。
+| 位置 | 現在 | 改成 | 漏改 |
+|---|---|---|---|
+| `org_sites.rs:118-123` | `event_id`、`permit_id` 必填 | 兩者皆省略且開關開 → 公益清單；只省略其一，照舊回該欄 REQUIRED | 擋（無法建立） |
+| `org_sites.rs:130-148` | 驗許可屬本組織且 approved，`lock_event` | 公益清單跳過這兩步。救災分支原封不動，所以「無許可組織不能開救災據點」由這段既有檢查加上 §5.1 的 CHECK 保證 | — |
+| `org_sites.rs:151-157` | INSERT 寫死 `'relief'`，event / permit 以 `$7`、`$8` 綁定 | 不改 SQL，綁定 `Option<Uuid>` | — |
+| `org_sites.rs:154` | 上限 `org_id=$6 AND site_status <> 'closed'` | 不改。公益清單與據點共用 200 的上限 | — |
+| `org_sites.rs:175` | `save_address` 寫 `shipping_addresses` | 不改，公益清單也要寫（眾籌採購用，§9） | 擋（眾籌清單無法上線） |
+| `org_sites.rs:176-184` | 稽核 `site.create`，diff 帶 event / permit | 不改，公益清單兩欄為 null | — |
+| `org_sites.rs:110` | `claim_ttl_hours` 預設 48 | 不改，前端可以帶值 | — |
+| `relief_events.rs:101-115` | 建立事件只驗組織 verified | 同一句查詢加上「組織至少有一張 approved 許可」，否則 409 `PERMIT_REQUIRED`（§2.2 判斷） | 無許可組織可建事件頁 |
 
-### 5.7 可見性與公開呈現
+`POST /wishlists` 對 `type=relief` 本來就回 422（`wishlists.rs:479-486`），不用改。
 
-**固定 public**（CHECK 保證）。PATCH 的 `type / visibility / org_id` 不可改，沿用 `apply_site_fields` 的 `fixed` 檢查（`wishlists.rs:1025-1038`），條件從 `relief` 改成 `org_list`。
+### 7.2 PATCH `/wishlists/{id}`（`wishlists.rs`）
 
-**公開條件**：新增 macro `live_org_list!()`，作用和 `LIVE_SITE`（`public.rs:508-517`）相同：
+`relief = w.ty == "relief"`（`:750`）對公益清單為真，所以下列已經適用、不用改：
+- 姓名 422（`:777-783`）
+- 固定欄位 `type / visibility / org_id` 422 `IMMUTABLE`（`:1025-1039`）
+- 地址同步到 `shipping_addresses`（`:943-964`）
+- 暫停 / 結束通知（`:969-974`）
+- 重開時換掉已停權的建立者（`:887`、`:905-906`）
+- 生日通知排除（`:933`）
 
-```sql
-w.type IN ('relief','charity') AND w.status = 'active' AND w.visibility = 'public' AND w.site_status = 'active'
-AND w.deleted_at IS NULL AND w.moderation_status = 'ok'
-AND EXISTS (SELECT 1 FROM organizations vo WHERE vo.id = w.org_id AND vo.verification_status = 'verified')
-AND (w.type = 'charity' OR NOT EXISTS (SELECT 1 FROM org_permits vp WHERE vp.id = w.permit_id AND (now() AT TIME ZONE 'Asia/Taipei')::date > vp.valid_to))
-```
+要改的：
 
-`LIVE_SITE` 保持原樣，給事件頁、事件列表用。
+| 位置 | 現在 | 改成 | 漏改 |
+|---|---|---|---|
+| `:833-837` 上線 | `relief_publishable`，接著 `lock_event(w.event_id.ok_or(NotFound))` | `if let Some(e) = w.event_id { lock_event(e) }` | 擋（公益清單上線 404） |
+| `:1097-1124` `relief_publishable` | 組織 FOR SHARE → verified；許可 EXISTS（`:1112-1122`），permit 為 NULL 時恆假 → 409 `PERMIT_INVALID` | 許可檢查只在 `w.permit_id.is_some()` 時做。函式名與組織那句 SQL 原文不變（mutant 錨點） | 擋（上線、恢復都 409） |
+| `:878-885` 已上線後換許可 / 恢復營運 | 呼叫 `relief_publishable` | 不改（隨上一列生效） | — |
+| `:1065-1081` `permit_id` | 驗屬於本組織後寫入 | 若 `w.event_id.is_none()`，回 422 `NOT_APPLICABLE /permit_id` | 500（撞配對 CHECK） |
+| `:1082-1092` `event_id` / 恢復營運 | `new_event.is_some() \|\| resuming` → 組織 FOR SHARE → `new_event.or(w.event_id).ok_or(NotFound)` → `lock_event` | 公益清單帶 `event_id` 回 422 `NOT_APPLICABLE /event_id`。恢復營運時仍取組織 FOR SHARE，但 `w.event_id` 為 None 時不鎖事件 | 擋（恢復營運 404）；帶 event_id 則 500 |
+| `:988-1003` purge | 清單與事件頁；事件清單為空時仍查一次 `relief_events` | 不改（行為正確）。可以順手在 `evs` 為空時略過那次查詢 | — |
+| `:1662-1668` `check_address_target` | `w.ty == "relief"` → 422 | 不改。PUT（`:1683`）與 from-default（`:1621`）都會擋下公益清單 | — |
 
-- `/public/wishlists/{slug}`（`public.rs:285-`）：`owner` 在 `org_id` 有值時回 null（目前只看 relief，`public.rs:489`）；`extend_site` 對兩種型別都執行（`public.rs:494`）。render 本身不查組織狀態，靠撤銷時降為 draft（`public.rs:306`），和 relief 相同。 `render` 的 SELECT（`public.rs:295-304`）目前沒有取 `org_id`，要補上欄位，或改用 `type IN ('relief','charity')` 判斷。和 relief 一樣，這個端點不在 `ORGS_PREFIXES` 內（`lib.rs:305-314`）：`ORGS_ENABLED` 關閉時，既有的公益清單照常可以讀到，但關閉時也建不出新的。
-- `/public/orgs/{slug}`（`public.rs:649-677`）：`sites` 維持原樣（inner join 事件），另加 `lists` 陣列（`type='charity' AND live_org_list`，欄位 slug / title / site_address / site_status）。和 `sites` 用同一句 SQL 帶回（`jsonb_agg` 子查詢），不多一次往返。快取標頭不變（`s-maxage=10`，不帶 ETag）。
-- 探索頁：第一期把 `public.rs:191` 改成 `w.type NOT IN ('relief','charity')`。**這一步必須和上線能力同時合併**，否則公益清單會帶著建立者的個人名字出現在探索頁和 sitemap（`apps/web/server/routes/sitemap.xml.ts` 依探索頁列出清單）。第四期才納入：JOIN `organizations` 改顯示組織名稱與 `/o/` 連結，`?type=charity` 開放篩選，前端 `/explore` 加類型篩選（PRD US 的「可依類型篩選」，`docs/01-prd.html:263`），並把 `public.rs:111` 的 `type=relief`（目前恆回空清單，`tests/explore.rs:98`）一併處理掉。
-- 支持品項的目標：`support.rs:11-17` 的 `TARGET_LIVE_SQL` 現在是 `(w.type <> 'relief' OR LIVE_SITE)`，公益清單會落進「一般清單」分支：只驗建立者帳號，不驗組織 verified 和 `site_status`。要改成 `(w.org_id IS NULL OR live_org_list)`。
+### 7.3 審核與送審（`orgs.rs`、`org_admin.rs`）
 
-### 5.8 API 契約變動
+| 位置 | 現在 | 改成 |
+|---|---|---|
+| `orgs.rs:481-491` | 送審時 `count(org_permits) == 0` → 422 `/permits` | 開關開啟時略過 |
+| `org_admin.rs:182-196` | 通過時要求一張有效許可 | 開關開啟時略過。許可仍可在通過後追加（`orgs.rs:554-555` 已允許 verified 組織上傳許可） |
 
-| 端點 | 變動 |
+### 7.4 撤銷與恢復（`org_admin.rs`）
+
+| 位置 | 現在 | 公益清單的實際行為 | 改成 |
+|---|---|---|---|
+| `:83` 撤銷影響數 | `type='relief' AND status='active'` | 已計入 | 不改 |
+| `:230` 撤銷降級 | `type='relief' AND org_id=$1 AND status='active'` → draft，並標 `revoke_paused_at` | 已涵蓋 | 不改 |
+| `:231-232` 撤銷通知 | `enqueue_site_paused(down)` | 已涵蓋 | 不改（文案見 §7.6） |
+| `:239-240` 撤銷時要 purge 的事件 slug | `JOIN relief_events ON e.id = w.event_id` | NULL 不命中，正確 | 不改 |
+| `:306` restore 鎖事件 | `relief_events WHERE id IN (SELECT event_id ...)` | NULL 不進 IN，不鎖，正確 | 不改 |
+| `:312-313` 許可判定 | `NOT EXISTS (... p.id = w.permit_id ...)` → `permit_invalid` | NULL 讓 NOT EXISTS 恆真 → **永遠判成 `permit_invalid`，停在草稿** | `WHEN w.permit_id IS NOT NULL AND NOT EXISTS ...` |
+| `:314` 事件判定 | `NOT EXISTS (... e.id = w.event_id ...)` → `event_unavailable` | 同上 | `WHEN w.event_id IS NOT NULL AND NOT EXISTS ...` |
+| `:316` 候選 | `w.type='relief' AND revoke_paused_at IS NOT NULL ... FOR UPDATE OF w` | 已涵蓋 | 不改（mutant 錨點） |
+| `:353` restore 要 purge 的事件 | `JOIN relief_events` | 正確 | 不改 |
+| `:416-419` 撤銷許可 | `permit_id=$1 AND type='relief'` | NULL 不命中 | 不改 |
+
+`:312-314` 漏改是擋下，但它是靜默的：staff 看到 `skipped: permit_invalid`，清單永遠停在草稿，沒有其他提示。所以這裡另加 mutant。
+
+`reports.rs:287` 的 `live_sites` 同樣以 `type='relief'` 計數，已涵蓋。
+
+### 7.5 背景工作與事件（`relief_events.rs`、`orgs.rs`、`claims.rs`）
+
+讀程式確認，以下對 NULL 的 event / permit 都不會誤動：
+
+| 位置 | 條件 | 公益清單 |
+|---|---|---|
+| `relief_events.rs:471-499` `permit_expiry_tick` | `pm.id = w.permit_id`（JOIN） | 不命中，不會被暫停 |
+| `relief_events.rs:504-` `permit_reminder_tick` | `EXISTS (w.permit_id = pm.id ...)` | 不命中，所以無許可組織不會收到提醒 |
+| `relief_events.rs:350,362,374,388,440,445` 事件下架 / 取消下架 | `event_id = $1` | 不命中 |
+| `relief_events.rs:244,286` 編輯事件、合併 | `event_id = $1` | 不命中 |
+| `relief_events.rs:166` 組織的事件列表 | `w.event_id = relief_events.id` | 不命中 |
+| `orgs.rs:864-866` 換許可 | `old.id = w.permit_id`（FROM 子句 JOIN） | 不命中 |
+| `claims.rs:383` `SITE_STATUS_SQL` | 許可過期的 `EXISTS` 在 permit 為 NULL 時恆假，回 `site_status` | 照常以 `site_status` 擋 |
+| `claims.rs:387-399` `site_gate` | paused / closed → 409 | 照常 |
+
+### 7.6 公開面、通知與其他
+
+| 位置 | 現在 | 公益清單 | 改成 |
+|---|---|---|---|
+| `public.rs:303-304` render | `(w.org_id IS NOT NULL OR u.blocked_at IS NULL)`（#253） | 不受建立者停權影響 | 不改 |
+| `public.rs:489` owner | `type == "relief"` → null | 不露出建立者 | 不改 |
+| `public.rs:494-496` `extend_site` | relief 才呼叫 | 會呼叫。`permit` 走 LEFT JOIN，回 null（`:541`）；事件查詢是 `fetch_optional`，回 null（`:546-553`） | 不改 |
+| `public.rs:508-517` `LIVE_SITE` | 許可過期的 NOT EXISTS 在 permit 為 NULL 時恆真 | 視為上線 | 不改 |
+| `public.rs:577` 事件列表、`:636` 事件頁 | `w.event_id = ... AND LIVE_SITE` | 不會出現（反目標） | 不改 |
+| `public.rs:671-675` 組織頁 `sites` | `JOIN relief_events`（inner） | 被排除 | 同一句查詢改成回 `{sites, lists}` 兩個 `jsonb_agg` 子查詢。`sites` 條件不變；`lists` 取 `w.org_id = $1 AND w.event_id IS NULL AND {LIVE_SITE}`，欄位為 slug、title、site_address、site_status。不多一次往返，快取標頭不變 |
+| `public.rs:664-665` 組織頁 `received_qty` | `type='relief'` | 已計入 | 不改 |
+| `public.rs:191` 探索頁 | `w.type <> 'relief'` | 排除 | 第一期不改（§11） |
+| `public.rs:45` status | — | — | 加 `charity_lists_enabled` |
+| `support.rs:11-17` `TARGET_LIVE_SQL` | `(w.type <> 'relief' OR LIVE_SITE)` | 走 `LIVE_SITE`，會驗組織 verified 與 `site_status` | 不改 |
+| `org_receipts.rs:86-91,163-166` | `w.type='relief' AND w.org_id=$2` | 可登記實收、可列表 | 不改 |
+| `org_sites.rs:218-223` `paused_reason` | 手動暫停時，許可的 NOT EXISTS 恆真 → `'permit'` | 手動暫停會被標成「許可失效」 | `WHEN wishlists.permit_id IS NOT NULL AND NOT EXISTS ...` |
+| `notify.rs:121-135` `enqueue_site_paused` | payload 只有 `wishlist_id` | 會發 | 同一句 INSERT JOIN `wishlists`，payload 加 `'general', w.event_id IS NULL` |
+| `notify.rs:1651-1658` `site.paused` 文案 | 「據點」/ "relief site" | 用詞不對 | `payload["general"]` 為真時改說「清單」。四語都要寫（zh-Hant / en / vi / id），簡體由 `zhconv` 轉。kind、`category`、`email_tier`、`inbox_link` 都不變 |
+| `notify.rs:1356,1389,1408,1812,1827` 許可 / 事件文案 | 只發給有許可或事件的據點 | 不會發 | 不改 |
+| `account.rs:343-388` | 全部以 `org_id` 判斷；無人可接時寫 `site_status='closed'` | 適用，CHECK 合法 | 不改 |
+| `account.rs:141,384-385,405,453,458,462` | `org_id IS NULL` | 不碰組織清單 | 不改 |
+| `admin.rs:943` 後台類型統計 | `GROUP BY type::text` | 算進 relief | 不改。已知限制：後台分不出公益清單 |
+
+## 8. 捐助者端的約束（決定 5）
+
+| 要求 | 由什麼保證 |
 |---|---|
-| `POST /orgs/{id}/lists`（新，`org_sites.rs`） | body：`title`、`description?`、`site_address`、`recipient_name`、`recipient_phone`、`claim_ttl_hours?`（預設 168）。需要 coordinator 以上與組織 verified（403 `ORG_NOT_VERIFIED`）。回 201 + `Location`，body 同 `GET /wishlists/{id}`。在 `/api/v1/orgs` 前綴下，自動受 `orgs_gate` 管制 |
-| `GET /orgs/{id}/sites` | 不改路徑。回應已包含該組織所有 `org_id` 清單（`org_sites.rs:211`），公益清單 `type='charity'`、`event_id/permit_id` 為 null |
-| `POST /wishlists` | `type=charity` 回 422 `ENUM`，提示改用上面的端點（比照 `wishlists.rs:481-486`） |
-| `PATCH /wishlists/{id}` | charity：接受 `site_status`、`site_address`；`event_id`、`permit_id` 回 422 `NOT_APPLICABLE`；`visibility`、`type`、`org_id` 回 422 `IMMUTABLE`；`show_claimer_names=true`、`surprise_mode=true` 回 422 `NOT_APPLICABLE` |
-| `PUT /wishlists/{id}/shipping-address`、`.../from-default` | charity 回 422（比照 relief，`wishlists.rs:1658-1665`），地址改用 PATCH `site_address` |
-| `POST /wishlists/{id}/items`、`PATCH /items/{id}` | charity 不接受 `category/urgency`（既有）；crowdfund 依 §7-2 |
-| `GET /public/wishlists/{slug}` | charity 的 `owner` 為 null，多出 `org`、`site_address`、`site_status`、`permit:null`、`event:null` |
-| `GET /public/orgs/{slug}` | 新增 `lists[]` |
-| `GET /public/wishlists` | 第一期排除 charity，第四期納入並接受 `type=charity` |
-| `GET /public/status` | 若 §7-4 採用獨立開關，加 `charity_enabled` |
-| `POST /orgs/{id}/receipts` | 第三期起接受 charity 品項 |
+| 不顯示捐助者姓名 | CHECK `wishlists_relief_no_names`（`0001_mvp.sql:138`）；PATCH 422（`wishlists.rs:777-783`）；建立時 INSERT 不帶該欄，預設 false |
+| 不可驚喜 | CHECK `wishlists_surprise_not_relief`（`0001_mvp.sql:135`）。應用層目前沒有 422，見 §10 |
+| 固定公開 | CHECK `wishlists_relief_public`（`0041:129`）；PATCH `visibility` 422 `IMMUTABLE`（`wishlists.rs:1025-1039`）；建立時寫死 `'public'`（`org_sites.rs:153`） |
+| 顯示組織而非個人 | 分享頁 `owner` 為 null、帶 `org`（`public.rs:489,494`）；捐助者個人頁與好友動態以 `org_id` 改帶組織（`profiles.rs`、`friends.rs`，#253）；支持品項摘要 `COALESCE(組織名, 個人名)`（`support.rs:57`、`:122`）；探索頁排除（`public.rs:191`） |
+| 不進個人頁、儀表板、生日、好友動態 | `org_id IS NULL` 過濾：`profiles.rs:286`、`wishlists.rs:597`、`birthday.rs:28`、`friends.rs:598`、`notify_jobs.rs:18`、`onboarding.rs:29` |
 
-### 5.9 通知與稽核
+## 9. 眾籌（決定 4）
 
-- **不新增 kind**。公益清單暫停、撤銷時沿用 `site.paused`，但目前文案寫的是「據點」/「relief site」（`notify.rs:1651-1658`）。我的判斷：`enqueue_site_paused`（`notify.rs:121-135`）的 payload 加 `charity: true`，render 依此改用「清單」的文案。四語都要寫，簡體由 `zhconv` 轉換。`inbox_link` 不變（`/me/claims`）。
-- `org.review` 撤銷信說「據點改為草稿」之類的文案要一併檢查（需要確認，`notify.rs:1415-`）。
-- D58 不變：不新增「有新捐助」通知；主控台只有彙總。
-- **稽核**：建立沿用 action `site.create`，diff 是 `{org_id, type:"charity"}`（`org_sites.rs:158-166`）。不在一年清理清單裡（`ratelimit.rs:200`），會永久保留。PATCH 沿用 `wishlist.update` / `wishlist.archive`，地址只記 `{changed:true}`（`wishlists.rs:950-961`）。`w_snap` 已經包含 `site_status`（`wishlists.rs:228`）。
+贊助、達標採購、退款完全不依賴事件、許可或 `owner_id`：
+- 贊助的鎖序是 wishlists FOR SHARE → 錢包 → 品項 → contributions，沒有一步碰 `relief_events`。
+- 採購讀 `shipping_addresses`（`points.rs:473`）。
 
-### 5.10 前端
+所以要做的只有收件地址這條線：
+
+1. **建立時寫入收件地址**：`org_sites.rs:175` 的 `save_address`，公益清單不可省略。沒寫的話，含眾籌品項的清單無法上線（`wishlists.rs:845-852` 回 409），達標後也無法建採購單。
+2. **PATCH `site_address` 同步**：`wishlists.rs:943` 以 `relief` 判斷，已涵蓋。
+3. **擋掉個人地址**：`check_address_target`（`wishlists.rs:1662`）以 `type='relief'` 判斷，PUT 與 from-default 都會回 422。這是方案 B 下自動成立的，但要有測試保護（§14）。
+4. **測試**：比照 `tests/relief_items.rs` 的 `relief_crowdfund_funds_and_orders_to_site_address`，補一支公益清單版本：達標後 `purchase_orders.shipping_address_snapshot` 等於 `site_address`。
+
+已知限制（和救災據點相同）：
+- 收件人與電話建立後不能改：PUT 被擋，PATCH 只改地址。
+- 暫停或結束不退 pledged，只有封存才退（`wishlists.rs:966-968`）。公益清單是長期清單，pledged 可能留到 `funding_deadline`。這兩點要寫進產品說明。
+
+## 10. 順手修：relief PATCH `surprise_mode=true` 回 500（第一期）
+
+`wishlists.rs:796-801` 對 relief 沒有擋 `surprise_mode`。帶未來的 `event_date` 時，應用層全數通過，UPDATE 撞 `wishlists_surprise_not_relief`（23514），`error.rs:145-151` 把它回成 500。查證時已實測。
+
+修法：在 `:796` 的分支內比照 `:777-783`，`relief && v` 時回 422 `NOT_APPLICABLE /surprise_mode`。
+
+## 11. 探索頁
+
+第一期的行為：探索頁以 `w.type <> 'relief'` 排除救災清單（`public.rs:191`），公益清單因此自動不出現，sitemap 也不會列出（`apps/web/server/routes/sitemap.xml.ts` 依探索頁取 `/s/` 網址）。
+
+**後續待決**（不是本次的阻擋項）：要不要讓公益清單進探索頁。若要，至少要做到：
+- 條件改成 `(w.type <> 'relief' OR (w.event_id IS NULL AND {LIVE_SITE}))`。
+- 卡片改帶組織，不可沿用 `JOIN users o` 取建立者名字（`public.rs:181-195`）。
+- `?type=` 白名單（`public.rs:108-118`）決定怎麼篩選。
+- 前端 `pages/explore.vue` 的類型標籤。
+
+## 12. 前端
+
+對外稱呼一律用「公益清單」。程式註解要說明：本案之後 `type='relief'` 的意思是「組織清單」，`event_id` 有值才是救災據點。
 
 | 頁面 | 變動 |
 |---|---|
-| `pages/orgs/[id]/lists/new.vue`（新） | 標題、說明、公開地址、收件人、電話、認捐期限（`TtlPicker`）；成功後導到 `/lists/{id}/edit`。`/orgs/**` 已經是 `ssr:false`（`nuxt.config.ts:50`） |
-| `pages/orgs/[id]/index.vue` | 「據點」區塊改成「清單」，兩種型別並列並標示型別。新增「建立公益清單」按鈕。`stale` 只算 relief（`index.vue:28` 對 `permit_id` 為 null 的列會誤判成綁失效許可）。`nextTo`（`:17`）不變 |
-| `utils/org.ts:38-42` | `nextSteps` 的「上線」也算 charity。「選定事件」那一步在只有公益清單時要可以略過（我的判斷：有任何 active 清單就算完成） |
-| `pages/lists/[id]/edit.vue` | 拆出 `orgList = !!w.org_id`。可見性選擇器、顯示姓名、驚喜、生日通知、`shipping-address` 卡片改看 `orgList`（`:121-129`、`:267`、`:282-285`）；據點卡片（`:256-266`）對 charity 只顯示地址與 `site_status`，不顯示許可選單；實收按鈕（`:247`）第三期起看 `orgList` |
-| `components/creator/ItemSheet.vue` | 不改（`relief=false`）。若 §7-2 決定暫不開放眾籌，charity 隱藏 crowdfund 選項（新 prop） |
-| `pages/o/[slug].vue` | 新增「常態募集」區塊列出 `org.lists`（`:41-48` 那段假設 `s.event` 存在，不能直接混入） |
-| `pages/s/[slug].vue` | 不需要改：組織列、地址、聯絡、許可都已用 `v-if`（`:250-256`），暫停橫幅看 `site_status`（`:87`） |
-| `pages/me/claims.vue:108-110` | 第三期：QR / 參考碼條件放寬到 charity |
-| `pages/explore.vue` | 第四期：類型標籤（`:9`）與篩選 |
-| `utils/analytics.ts:60` | `wishlistType` 加 `charity` |
-| `i18n/locales/*/org.json`、`guest.json` | 新文案四語 |
+| `composables/` | 比照 `useOrgsEnabled.ts` 讀 `/public/status` 的 `charity_lists_enabled` |
+| `pages/orgs/[id]/sites/new.vue` | 加「公益清單」模式（例如 `?general=1`）：隱藏事件與許可選單（`:44,48`），送出時不帶兩欄。我的判斷是沿用這一頁，不另開新頁 |
+| `pages/orgs/[id]/index.vue` | 據點區（`:119-138`）列出兩種，公益清單標示類型。開關開啟時加「建立公益清單」按鈕（`:121` 旁）。`stale`（`:28`）要排除 `permit_id` 為 null 的列，否則公益清單永遠算「綁著失效許可」 |
+| `utils/org.ts:38-44` `nextSteps` | 沒有有效許可的組織，略過「選定事件」這一步 |
+| `pages/lists/[id]/edit.vue` | 據點卡片的許可選單（`:245-248`）只在 `w.event_id` 有值時顯示。`site_status` 與地址照常。其餘以 `relief` 隱藏的設定（`:107-115,253,268-271`）本來就適用 |
+| `pages/o/[slug].vue` | `:41-48` 假設 `s.event` 存在，不能混入。新增一個區塊列出 `org.lists` |
+| `pages/s/[slug].vue` | 不改：組織、聯絡、許可、事件都以 `v-if` 顯示（`:249-256`），暫停橫幅看 `site_status`（`:87,268`），OG 標題用 `owner ?? org`（`:69`）。以 e2e 確認 |
+| `pages/me/claims.vue:108-109` | 不改（看 `type === 'relief'`，QR 與參考碼照常） |
+| `pages/org/apply.vue` + `utils/org.ts` | 許可改選填：`permitStepError`（`utils/org.ts:30-34`）只要求登記證；`stepOf`（`:15-21`）不再要求 `permit` 文件與許可。第 3 步加說明：沒有許可就不能開救災據點。開關關閉時維持必填 |
+| `pages/admin/orgs.vue` | 組織沒有有效許可時顯示提示「通過後只能開公益清單」（`:157-158` 附近） |
 
-### 5.11 帳號刪除與清單刪除
+i18n 五語系（`i18n/locales/{zh-Hant,zh-Hans,en,vi,id}/`）要新增的 key 類別：
+- `org.json`：公益清單名稱與類型標籤、建立表單、主控台按鈕與空狀態、申請頁許可選填的說明、admin 的無許可提示。
+- `guest.json`：組織頁的「公益清單」區塊標題與空狀態。
+- `errors.json`：`PERMIT_REQUIRED` 現在的文案寫「才能通過審核」，事件建立也會用到，要改成中性說法。
 
-- 帳號刪除：不改程式。`account.rs:344-381` 以 `org_id IS NOT NULL` 移交與關閉，公益清單有 `site_status`，`site_status='closed'` 合法。要補測試。
-- 個人資料清理：`account.rs:141,392-393,413,461-470` 都以 `org_id IS NULL` 只處理個人清單，公益清單的封面與品項圖片不會被清掉（和 relief 相同，符合「屬於組織」）。
-- 永久刪除：維持 422。
+## 13. 分期
 
-### 5.12 測試與 mutant 計畫
+每期都可以獨立合併。production 的 `ORGS_ENABLED` 是關的，`CHARITY_LISTS_ENABLED` 也預設關，所以合併後不影響線上。
 
-新增或擴充（`apps/api/tests/`）：
-- `org_schema.rs`：charity 三種形狀（缺地址、帶事件、帶許可都被擋；private、surprise、show names 都被擋）；trigger 擋未認證組織上線（raw UPDATE）。
-- `org_sites.rs`（或新檔 `org_lists.rs`）：建立權限（volunteer 403、未認證 403）；上線、暫停、恢復、結束；PATCH 不可改欄位；`event_id/permit_id` 422；`paused_reason` 對手動暫停的 charity 回 null；並行撤銷與上線（以 fixture 交易持有組織列鎖，比照現有的 `publish_*` 測試）。
-- `org_review.rs` / `org_restore.rs`：撤銷時降級並 purge charity；恢復時 charity 不因沒有許可、事件而被拒。
-- `relief_public.rs`：`/s` 不含建立者；`/o` 的 `lists`；探索頁不含 charity（第一期）；支持品項不可指向暫停中或已撤銷組織的公益清單（`support_items.rs`）。
-- `account_deletion.rs`：公益清單移交與無人接手時關閉。
-- 第三期：`relief_receipts.rs` 對 charity 品項的實收、`claim_id` 綁定、作廢。
+### 第一期：資料模型、後端、開關、測試（不含前端）
 
-mutant（`scripts/mutate.py`）：
+範圍：§5、§6、§7、§10、§5.2 的 mutant。
 
-| 名稱 | 錨點 | 被哪個測試殺 |
-|---|---|---|
-| `charity-publish-org-lock` | 公益清單上線檢查的 `FOR SHARE` | 並行撤銷 vs 上線 |
-| `org-revoke-demotes-charity` | `org_admin.rs` 降級條件裡的 `'charity'` | 撤銷後公益清單仍為 active |
-| `charity-restore-no-permit` | 恢復判定裡 `w.type = 'relief'` 的條件 | 恢復時公益清單被判 `permit_invalid` |
-| `check-charity-shape` | 0086 的 `wishlists_charity_shape`（CHECK 型 mutant） | org_schema |
-| `support-target-org-live` | `TARGET_LIVE_SQL` 的 `w.org_id IS NULL OR` | 支持已暫停的公益清單 |
-| 更新：`check-relief-site` | 改指向 0086 | 既有測試 |
-| 更新：`org-restore-paused-only`、`relief-publish-org-lock` | 錨點跟著新 SQL / 函式名 | 既有測試 |
+驗收：
+- `tests/relief_*`、`tests/org_*` 全綠。只有 §6 指出的三個許可測試搬到開關關閉的 binary，其餘不改語意。
+- §14 的第一期測試全綠。
+- `scripts/mutate.sh all` 全數 killed，還原後 SHA 一致。
+- `cargo fmt --check`、`cargo clippy -D warnings` 通過。
 
-## 6. 分期
+### 第二期：主控台與公開頁
 
-每一期都能單獨合併。production 的 `ORGS_ENABLED` 是關的，所以每期都是暗中上線。
+範圍：§12 中除了申請流程、admin 提示以外的項目；組織頁的 `lists` 區塊。
 
-**第一期：資料模型與後端安全邊界**（不含前端）
-- 範圍：0085 / 0086；`POST /orgs/{id}/lists`；`wishlists.rs` 的 PATCH 分支（不可改欄位、site 欄位、上線檢查、地址同步、暫停通知、purge）；`/s` 隱藏建立者與 `extend_site`；探索頁排除；`TARGET_LIVE_SQL`；撤銷、恢復、`live` 計數；`paused_reason`；crowdfund 先回 422；mutant。
-- 驗收：既有 `tests/relief_*`、`tests/org_*` 全綠，不改語意；§5.12 的新測試全綠；`scripts/mutate.sh all` 全數 killed；`cargo fmt --check`、`clippy -D warnings` 通過。用 API 能完成「建立 → 上線 → 暫停 → 恢復 → 結束」，撤銷後 `/s` 404。
+驗收：
+- e2e：建立公益清單 → 加品項 → 上線 → 訪客在 `/o/{slug}` 看到 → 登入認捐 → 主控台暫停 → `/s` 顯示暫停橫幅。
+- e2e：救災據點的建立與編輯頁面不變（既有 `apps/web/e2e/org-relief.spec.ts` 全綠）。
+- 單元測試：`stale` 不含公益清單；`nextSteps` 在沒有許可時略過事件。
+- `npm run typecheck && npm run test:coverage && npm run build` 通過，覆蓋率不低於 baseline。
 
-**第二期：組織主控台與公開頁**
-- 範圍：§5.10 中除了實收和探索頁以外的前端；`/o` 的 `lists`；通知文案的 charity 變體；若 §7-4 要開關，在這期加。
-- 驗收：e2e 覆蓋建立到認捐；`npm run typecheck && test:coverage && build` 通過（覆蓋率不低於 baseline）。救災的建立、編輯頁面不受影響。
+### 第三期：申請流程許可選填
 
-**第三期：實收（與眾籌，若 §7-2 核可）**
-- 範圍：§5.6；若核可眾籌，拿掉 422，前端開放選項。
-- 驗收：`relief_receipts.rs` 對 charity 的案例全綠；`receipt-*` mutant 仍然 killed。
+範圍：§12 的 `apply.vue`、`utils/org.ts` 的 `stepOf` / `permitStepError`、admin 提示、`PERMIT_REQUIRED` 文案。
 
-**第四期：探索頁納入與類型篩選**
-- 範圍：§5.7 探索頁、sitemap、`/explore` 篩選 UI。
-- 驗收：探索頁卡片顯示組織而非建立者；`?type=charity` 只回公益清單；已撤銷組織的清單不出現（以 SQL 層測試驗證；邊緣快取殘留依 `public.rs:102` 的既有容忍度）。
+驗收：
+- 單元測試：開關開啟時，沒有許可也可以進第 4 步；開關關閉時維持必填。
+- e2e：無許可組織送審 → staff 通過 → 主控台只看得到「建立公益清單」。
 
-**第五期（有條件）：綁許可**：只有 §7-1 選「綁」時才做，見該項。
+### 第四期（待決）：探索頁
 
-## 7. 待決定事項（產品負責人）
+見 §11。
 
-**7-1 公益清單是否要綁一張有效的勸募許可？**
-此項另有非技術前置條件，見救災規格 §7。
-- 選項一：不綁（本文預設）。`permit_id` 必須是 NULL；上線只驗組織 verified；不受許可到期影響。後果：第五期不做，第一期最小。
-- 選項二：綁，規則和 relief 一樣。CHECK 的 charity 分支改成 `permit_id IS NOT NULL`；上線與恢復要驗許可效期（重用 `relief_publishable` 的後半段，`wishlists.rs:1112-1122`）；`permit_expiry_tick`、`permit_reminder_tick`、許可撤銷、`orgs.rs:864` 的換許可、`SITE_STATUS_SQL` 的到期判斷、`paused_reason` 都要從 `type='relief'` 放寬，`live_org_list` 去掉 `w.type='charity' OR`。後果：約多 8 處 SQL、多 2–3 個 mutant（許可到期暫停、恢復重驗許可）；清單會在許可到期時自動暫停；主控台和編輯頁要沿用許可選單。
-- 選項三：選填，有綁才檢查。後果：三種形狀加一個「有許可」的子狀態，每個許可路徑都要處理 NULL，測試矩陣最大。
-- 建議：選項一，或選項二。不建議選項三。選項一可以之後升級成選項二（加 NOT NULL 前要先處理既有的 charity 列）；反過來降級很簡單。
+## 14. 測試清單（第一期）
 
-**7-2 是否允許眾籌品項？**
-此項另有非技術前置條件，見救災規格 §7-2。
-- 選項一：允許。技術上沒有障礙：採購單寄到 `shipping_addresses`（同步自 `site_address`），錢不經組織。後果：公益清單會長期存在，pledged 認捐可能跨很多期；清單封存時 `release_pledged`（`wishlists.rs:965-967`）退回點數，和個人清單相同；只是結束（closed）或暫停時不退，pledged 會留到眾籌期限。
-- 選項二：先不允許（第一期預設）。後端回 422，前端隱藏選項。後果：之後開放只要刪掉檢查。
-- 建議：第一期先選選項二，等救災的眾籌正式上線後再一起開放。
+「漏改會放行」的每個點都要有一個測試。
 
-**7-3 捐助者端和個人清單的差異要多大？**
-- 選項一：比照救災（本文預設）。不顯示捐助者姓名、不可驚喜、固定 public、清單頁顯示組織而非個人、公開收件地址、認捐預設 168 小時。
-- 選項二：比照個人清單。可以顯示捐助者姓名（`show_claimer_names`）。後果：要拿掉 `wishlists_charity_shape` 的 names 條件；組織成員可以從公開頁看到捐助者，和 D58「組織端不顯示捐助者身分」的精神衝突。
-- 建議：選項一。
+**schema（`org_schema.rs`）**
+- `relief_event_and_permit_are_paired`：有事件無許可、有許可無事件都被 `wishlists_relief_event_permit` 擋下。公益清單形狀可以插入。
+- 公益清單 raw UPDATE 上線：組織未認證時被 trigger 擋；已認證時通過。
+- 既有 `relief_cannot_go_active_unless_verified_and_permit_valid` 不變。
 
-**7-4 `ORGS_ENABLED` 之外要不要獨立的開關？**
-- 選項一：不要。公益清單跟著 `ORGS_ENABLED`。後果：組織功能上線時，救災和公益同時開放。
-- 選項二：環境變數 `CHARITY_LISTS_ENABLED`（production 預設關）。關閉時 `POST /orgs/{id}/lists` 回 404，`/public/status` 帶旗標讓前端隱藏入口，既有的公益清單照常顯示。後果：約多 20 行程式，可以先只開救災。
-- 選項三：每個組織一個旗標，由 staff 開啟（試點用）。後果：多一個欄位、後台端點和 UI。
-- 建議：選項二。PRD 要求救災先找夥伴試點（`docs/01-prd.html:178`），兩個功能的上線時間很可能不同。
+**建立與開關（`org_sites.rs`；開關關閉的案例另開 `tests/charity_lists_disabled.rs`）**
+- 無許可組織建立救災據點：422 `REQUIRED /permit_id`；帶別組織的許可：422 `INVALID`。
+- 公益清單建立：volunteer 403；寫入 `shipping_addresses`；稽核 diff 的 event / permit 為 null。
+- 開關關閉：公益清單建立回 422 `REQUIRED /event_id`；無許可組織送審回 422 `/permits`、通過回 409 `PERMIT_REQUIRED`（自既有測試搬入）。
+- ORGS 關閉：`POST /orgs/{id}/sites` 回 404。
+- 開關開啟：無許可組織可送審、可通過。
+- 無許可組織建立事件：409 `PERMIT_REQUIRED`。
 
-## 8. 留給實作者決定
+**PATCH**
+- 公益清單上線、暫停、恢復、結束都成功，不會 404 或 409。
+- 公益清單帶 `event_id` 或 `permit_id`：422 `NOT_APPLICABLE`。
+- 公益清單帶 `visibility=private`、`show_claimer_names=true`、`surprise_mode=true`：都是 422，不是 500。
+- 救災據點帶 `surprise_mode=true` 與未來的 `event_date`：422（§10 的回歸）。
+- 公益清單 `PUT shipping-address` 與 `from-default`：422。
+- 並行撤銷 vs 公益清單上線：以 fixture 交易持有組織列鎖，比照 `publish_waits_on_org_lock_then_sees_revocation`。
 
-- 新端點放在 `org_sites.rs` 還是新模組 `org_lists.rs`（若新增模組，記得接到 `lib.rs::app()`）。
-- `relief` / `org_list` 兩個述詞在 `wishlists.rs` 的命名，以及要不要把 `relief_publishable` 拆成 `org_publishable` + `permit_valid`。拆的話要更新 mutant `relief-publish-org-lock` 的函式名。
-- `site.paused` 的 charity 文案用 payload 旗標，還是新增一個 kind。新增 kind 要照 CLAUDE.md 的清單改 `KINDS`、`category`、`email_tier`、`docs/notification-policy.md`、四語 render、`inbox_link`。
-- 0086 的 ADD CONSTRAINT 要不要先 `NOT VALID` 再 `VALIDATE`（wishlists 表小時無差別）。
-- 主控台「清單」區塊的排序與型別標示樣式（依 `assets/tokens.css`）。
-- 新文案措辭。
+**撤銷與恢復（`org_review.rs`、`org_restore.rs`）**
+- 撤銷後公益清單變草稿並被 purge；之後認捐 404 或 409，不是 201。
+- `restore_brings_back_general_list`：恢復後公益清單回到 active，`skipped` 為空。
+- 混合組織（救災據點綁失效許可 + 公益清單）：據點 `permit_invalid`，公益清單恢復。
 
-## 9. 盤點表
+**公開面（`relief_public.rs`、`support_items.rs`、`org_site_creator_independence.rs`）**
+- `/s` 的 `owner` 為 null，`org` 有值，`event` 與 `permit` 為 null。回應全文不含建立者的 `display_name` 與 handle。
+- `/o` 的 `lists` 含公益清單，`sites` 不含。
+- 事件頁與事件列表不含公益清單。
+- 探索頁不含公益清單。
+- 暫停中或已撤銷組織的公益清單不能當支持品項的目標。
+- 捐助者個人頁、好友動態對公益清單帶組織，不帶建立者。
 
-範圍：`apps/api/src`、`db/migrations`、`apps/web/app`、`scripts/mutate.py` 中 `'relief'`、`"relief"`、`org_id`、`event_id`、`permit_id`、`site_status`、`LIVE_SITE`、`can_manage_wishlist` 的出現處（後端 146 行、前端 181 行，2026-11-29 `origin/main` a0dcc61）。「期」指第 6 節的分期。
+**其他**
+- 手動暫停的公益清單 `paused_reason` 為 null。
+- `permit_expiry_tick` 不動公益清單。
+- `site.paused` 對公益清單 render 出「清單」文案；五種 Lang 的單元測試。
+- 帳號刪除：公益清單移交；無人可接時 `site_status='closed'`。
+- 實收：公益清單品項可登記實收（含 `claim_id` 綁定）。
+- 眾籌：公益清單達標後，採購單的地址等於 `site_address`（§9）。
 
-### 9.1 需要改
+**救災回歸**：既有 `relief_*`、`org_*`、`concurrency` 測試全綠，`mutate.sh all` 全數 killed。
 
-| 檔案:行 | 用途 | 影響 | 期 |
-|---|---|---|---|
-| `db/migrations/0041_orgs_relief.sql:124-128,152-173` | 五欄 CHECK、上線 trigger | 新 migration 重建 CHECK、擴充 trigger（不改 0041） | 1 |
-| `apps/api/src/wishlists.rs:479-486` | 建立時拒 relief | 也拒 charity | 1 |
-| `wishlists.rs:582` | 儀表板 `type` 篩選白名單 | 加 charity（儀表板本來就排除組織清單，`:597`） | 1 |
-| `wishlists.rs:750,777,943,968-973,985-1003` | `relief` 旗標控制姓名、地址同步、暫停通知、purge | 改用 `org_list` | 1 |
-| `wishlists.rs:833-837,878-884` | 上線 / 恢復時 `relief_publishable` + `lock_event` | charity 只驗組織 | 1 |
-| `wishlists.rs:1008-1093` | `apply_site_fields` | charity 接受 site 兩欄、拒 event/permit、固定欄位 | 1 |
-| `wishlists.rs:1097-1123` | `relief_publishable` | 拆出組織檢查共用 | 1 |
-| `wishlists.rs:1658-1665` | `check_address_target` | 條件改 `org_list` | 1 |
-| `wishlists.rs` item_create / item_update | 眾籌 | charity 先回 422（§7-2） | 1 |
-| `apps/api/src/org_sites.rs:81-181` | 建立據點 | 新增 charity 建立端點 | 1 |
-| `org_sites.rs:200-204` | `paused_reason` | `'permit'` 只對 relief 推導 | 1 |
-| `apps/api/src/public.rs:191` | 探索頁排除 relief | 也排除 charity（第四期改為納入） | 1 / 4 |
-| `public.rs:489,494` | 隱藏建立者、`extend_site` | 套用到 charity | 1 |
-| `public.rs:508-517` | `LIVE_SITE` | 新增 `live_org_list!()`，原 macro 不動 | 1 |
-| `public.rs:649-677` | 組織公開頁 | 加 `lists` | 2 |
-| `public.rs:665` | 組織頁實收總數 | 放寬型別 | 3 |
-| `public.rs:108-118` | `?type=` 白名單 | 加 charity | 4 |
-| `apps/api/src/support.rs:11-17` | 支持目標條件 | `w.org_id IS NULL OR live_org_list` | 1 |
-| `apps/api/src/org_admin.rs:83` | 撤銷影響數 | 放寬型別 | 1 |
-| `org_admin.rs:230` | 撤銷降級 | 放寬型別 | 1 |
-| `org_admin.rs:309-316,324` | 恢復判定 | 放寬，許可 / 事件檢查限 relief | 1 |
-| `apps/api/src/reports.rs:287` | 檢舉頁 `live_sites` | 放寬型別 | 1 |
-| `apps/api/src/notify.rs:121-135,1651-1658` | `site.paused` 收件人與文案 | payload 帶型別，文案分支 | 2 |
-| `apps/api/src/org_receipts.rs:87-90,163-165` | 實收限 relief | 放寬型別 | 3 |
-| `apps/api/src/config.rs`、`lib.rs`、`public.rs`（status） | 功能開關 | 只在 §7-4 選項二時 | 2 |
-| `apps/web/app/pages/lists/[id]/edit.vue:30,121-129,247,256-266,267,282-285,310` | relief 模式 | 拆出 `orgList` | 2 |
-| `pages/orgs/[id]/index.vue:17,28,121-135` | 主控台據點區 | 兩種型別並列、`stale` 限 relief、建立入口 | 2 |
-| `pages/orgs/[id]/lists/new.vue`（新） | 建立頁 | 新增 | 2 |
-| `utils/org.ts:37-42` | `nextSteps` | charity 也算上線 | 2 |
-| `pages/o/[slug].vue:41-48` | 組織頁據點列表（假設有事件） | 新增 lists 區塊 | 2 |
-| `utils/analytics.ts:60` | 類型分組 | 加 charity | 2 |
-| `components/creator/ItemSheet.vue` | 眾籌選項 | §7-2 選項二時隱藏 | 2 |
-| `pages/me/claims.vue:108-110` | 實收 QR 限 relief | 放寬 | 3 |
-| `pages/explore.vue:9` | 類型標籤 | 加 charity、篩選 | 4 |
-| `scripts/mutate.py:146` | `check-relief-site` 指向 0041 | 改指 0086 | 1 |
-| `scripts/mutate.py:33,81` | 錨點文字 | 隨 SQL / 函式名更新 | 1 |
-| `apps/api/src/relief_events.rs:469-527`、`orgs.rs:843-866`、`claims.rs:383` | 許可到期、提醒、換許可、有效狀態 | 只在 §7-1 選項二時放寬 | 5 |
+## 15. 鎖序
 
-### 9.2 需要確認（現況行為，對公益清單和 relief 一樣，請實作者確認是否接受）
+本案**不需要新的鎖**，也沒有新增或移除 `FOR UPDATE` / `FOR SHARE` / `ON CONFLICT`：
+- 公益清單上線與恢復營運沿用 `organizations FOR SHARE → wishlists`（`wishlists.rs:1098-1101`、`:1084-1088`）。只是因為沒有事件，跳過 `relief_events FOR SHARE`（`org_sites.rs:32-38`）。救災據點的路徑不變。
+- 建立公益清單不鎖事件；INSERT 前持有的鎖和現在一樣，上限仍是軟性的（`org_sites.rs:149-150`）。
+- 撤銷 `organizations FOR UPDATE → wishlists`、restore `organizations → relief_events → wishlists FOR UPDATE OF w` 都不變。restore 只改判定的 CASE，所以加 mutant `org-restore-general-list`（§5.2）。
+- 送審與通過的放寬只是拿掉交易內的檢查，不改鎖。
 
-| 檔案:行 | 現況 | 為什麼要確認 |
-|---|---|---|
-| `public.rs:304` | 公開頁 `JOIN users u ... u.blocked_at IS NULL` 以建立者為準 | 建立者被停權（未刪帳號）時，組織清單 `/s` 回 404；移交只在帳號刪除時發生（`account.rs:351`） |
-| `claims.rs:77`、`contributions.rs:214-221` | 認捐時檢查捐助者和 `owner_id`（建立者個人）的封鎖關係、建立者列鎖 | 組織清單的封鎖判斷落在建立者個人身上 |
-| `wishlists.rs` PATCH + `error.rs` | relief 帶 `surprise_mode=true` 只靠 DB CHECK 擋，`error.rs` 沒有對 23514 做對應 | 推測會回 500。charity 的 PATCH 要在應用層先回 422（§5.8），relief 可以順手補 |
-| `public.rs:111` vs `:191` | `?type=relief` 被接受但恆回空 | 第四期一併整理 |
-| `notify.rs:1415-` | `org.review` 撤銷信文案 | 是否提到「據點」 |
-| `pages/s/[slug].vue:250-256` | 組織列、地址、許可、事件都以 `v-if` 呈現 | 推測不需要改，第二期以 e2e 確認 |
-| `pages/orgs/[id]/sites/[wid]/receipts.vue`、`pages/receive.vue` | 實收頁 | 第三期確認是否有 relief 假設 |
+## 16. 已解決：組織清單依賴建立者個人帳號
 
-### 9.3 不受影響
+草案原本列為「需要確認」。PR #253、#254 已修完（main 6039763），而且都以 `org_id` 判斷，方案 B 下對公益清單自動成立：
+- 建立者停權時，分享頁、公開 SSE、支持目標照常（`public.rs:304`、`dashboard.rs:307`、`support.rs:13`）。
+- 捐助者個人頁與好友動態改帶組織（`profiles.rs`、`friends.rs`）。
+- 據點的檢舉不計入建立者的處分紀錄（`reports.rs:473`）；檢舉保留期不因建立者刪帳而縮短（`ratelimit.rs:155`）。
+- 停權時補位 owner；`item.reopened`、`wishlist.closing` 改寄全體有效管理者；停權 purge 排除組織清單（`admin.rs`、`claims.rs`、`wishlists.rs:1153-1158`、`notify.rs`）。
 
-| 檔案:行 | 理由 |
-|---|---|
-| `0041:137-149`（`items_relief_shape`） | 非 relief 品項本來就強制分類為 NULL |
-| `0041:187-192`（`can_manage_wishlist`）與呼叫點 `wishlists.rs:282`、`claims.rs:52,575`、`support.rs:32`、`support_requests.rs:88`、`org_sites.rs:3` | 依 `org_id` 判斷，公益清單自動適用 |
-| `access.rs` 全檔 | 公益清單固定 public |
-| `account.rs:141,344-381,392-393,413,461-470` | 以 `org_id` 區分；`site_status` 有值，關閉 SQL 合法 |
-| `birthday.rs:28`、`inspire.rs:72`、`friends.rs:598`、`notify_jobs.rs:18`、`profiles.rs:284`、`onboarding.rs:29` | `org_id IS NULL` 排除組織清單，正是要的行為 |
-| `uploads.rs:553-554` | 組織清單圖片在建立者刪帳號後仍算被引用，適用 |
-| `notify.rs:80-95`（`enqueue_owner`） | 依 `org_id` 選收件人 |
-| `claims.rs:383-395`（`SITE_STATUS_SQL`、`site_gate`） | `permit_id` 為 NULL 時到期判斷不成立；`site_status` 照常擋 |
-| `relief_events.rs:164,242,284,348-386,438-443` | 以 `event_id` 篩選，公益清單是 NULL，不會命中 |
-| `org_admin.rs:240,306,353,416-446` | 以事件或許可篩選 |
-| `public.rs:520-647`（事件頁、事件列表、`extend_site` 內的事件查詢） | 事件為 NULL 時回 null |
-| `org_audit.rs` | 依 `org_id` |
-| `admin.rs:934` | 依 `type::text` 分組，自動多一類 |
-| `0062`、`0063`、`0067`、`0075`、`0080` | 索引與既有資料修補，以 `org_id` / `event_id` 為鍵 |
-| `pages/e/**`、`pages/admin/relief-events.vue`、`pages/orgs/[id]/events/**`、`pages/orgs/[id]/sites/new.vue`、`TtlPicker.vue`、`ItemCard.vue`、`useOrgMode.ts`、`pages/org/invite/[token].vue`、`pages/admin/index.vue` | 只處理事件或救災，或與型別無關 |
-| `scripts/mutate.py` 其餘 org / relief mutant（`:26-37,51,82-88,98-100`） | 錨點不在這次修改的字串上（實作時以 `mutate.sh all` 確認） |
+仍保留的設計：認捐與贊助會對 `owner_id` 的使用者列取 `FOR SHARE`（`claims.rs:299-307`、`contributions.rs:214-221`），只擋已刪除的帳號；帳號刪除時會移交 `owner_id`（`account.rs:351-357`）。這對公益清單與據點相同，不在本案範圍。
+
+## 17. 未確認事項
+
+- **前端只讀了程式**：`s/[slug].vue` 不用改、`edit.vue` 其餘分支適用，是讀程式的推論，第二期要以 e2e 確認。
+- **`paused_reason` 與 restore 對 NULL 的行為**：由讀 SQL 確定，沒有在現行程式上實測（查證時的實測是在草案 A 的 CHECK 下做的）。
+- **mutant 錨點**：沒有逐一驗證 §5.2 列出的既有錨點，在實作的改寫後是否仍唯一。以 `mutate.sh all` 為準。
+- **內容下架**（`reports.rs` 的 moderate，purge 在 `:632`）只清分享頁，組織頁靠 `s-maxage=10` 過期。沒有逐行讀 moderate 的 SQL；它不分型別，推定公益清單與據點相同。
+- **事件建立加許可檢查**（§7.1 末項）會影響「許可全部被撤銷、但仍 verified」的既有組織。沒查線上是否有這類組織（production `ORGS_ENABLED` 關閉，推定沒有）。
+- **後台統計**（`admin.rs:943`）與後台清單列表會把公益清單算成 relief。是否需要區分，沒有問過營運。
+
+## 18. 留給實作者決定
+
+- `org_sites::create` 內兩種模式的分支寫法，以及 `relief_publishable` 內許可檢查的條件寫法。前提是 §5.2 的錨點原文不變。
+- 0085 的 `ADD CONSTRAINT` 要不要先 `NOT VALID` 再 `VALIDATE`（wishlists 表小，沒有差別）。
+- 新文案的措辭、主控台類型標示的樣式（依 `assets/tokens.css`）。
+- `sites/new.vue` 的模式切換用 query 還是路由。
