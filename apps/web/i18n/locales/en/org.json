@@ -137,7 +137,8 @@
       "sitesAndLists": "Sites and charity lists",
       "newList": "New charity list",
       "kindList": "Charity list",
-      "noPermitRelief": "No valid fundraising permit: relief events and sites cannot be created. You can still create a charity list."
+      "noPermitRelief": "No valid fundraising permit: relief events and sites cannot be created. You can still create a charity list.",
+      "noSitesOrLists": "No sites or charity lists yet"
     },
     "members": {
       "title": "Members & invites",

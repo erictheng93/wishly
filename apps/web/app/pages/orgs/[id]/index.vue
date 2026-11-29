@@ -129,8 +129,7 @@ async function applyPermit(pid: string) {
           <NuxtLink v-if="reliefOk" :to="`/orgs/${id}/sites/new`" class="c-btn primary">{{ $t('org.console.newSite') }}</NuxtLink>
           <NuxtLink v-if="charityOn" :to="newList" :class="['c-btn', { primary: !reliefOk }]">{{ $t('org.console.newList') }}</NuxtLink>
         </div>
-        <p v-if="canEdit && verified && !reliefOk" class="c-mute">{{ $t('org.console.noPermitRelief') }}</p>
-        <p v-if="!sites.length" class="c-mute">{{ $t('org.console.noSites') }}</p>
+        <p v-if="!sites.length" class="c-mute">{{ $t(charityOn || hasGeneral ? 'org.console.noSitesOrLists' : 'org.console.noSites') }}</p>
         <ul class="c-list oh-list">
           <li v-for="s in sites" :key="s.id">
             <strong>{{ s.title }}</strong>

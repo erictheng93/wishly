@@ -137,7 +137,8 @@
       "sitesAndLists": "Lokasi dan daftar amal",
       "newList": "Buat daftar amal",
       "kindList": "Daftar amal",
-      "noPermitRelief": "Tidak ada izin penggalangan yang berlaku: peristiwa dan lokasi bencana tidak bisa dibuat. Anda tetap bisa membuat daftar amal."
+      "noPermitRelief": "Tidak ada izin penggalangan yang berlaku: peristiwa dan lokasi bencana tidak bisa dibuat. Anda tetap bisa membuat daftar amal.",
+      "noSitesOrLists": "Belum ada lokasi atau daftar amal"
     },
     "members": {
       "title": "Anggota & undangan",

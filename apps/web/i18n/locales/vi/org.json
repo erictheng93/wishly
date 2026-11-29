@@ -137,7 +137,8 @@
       "sitesAndLists": "Điểm cứu trợ và danh sách thiện nguyện",
       "newList": "Tạo danh sách thiện nguyện",
       "kindList": "Danh sách thiện nguyện",
-      "noPermitRelief": "Không có giấy phép quyên góp còn hiệu lực: không thể tạo sự kiện và điểm cứu trợ. Bạn vẫn có thể tạo danh sách thiện nguyện."
+      "noPermitRelief": "Không có giấy phép quyên góp còn hiệu lực: không thể tạo sự kiện và điểm cứu trợ. Bạn vẫn có thể tạo danh sách thiện nguyện.",
+      "noSitesOrLists": "Chưa có điểm tiếp nhận hoặc danh sách thiện nguyện"
     },
     "members": {
       "title": "Thành viên & lời mời",

@@ -137,7 +137,8 @@
       "sitesAndLists": "据点与公益清单",
       "newList": "新增公益清单",
       "kindList": "公益清单",
-      "noPermitRelief": "目前没有有效的劝募许可，无法创建救灾事件与据点；仍可创建公益清单。"
+      "noPermitRelief": "目前没有有效的劝募许可，无法创建救灾事件与据点；仍可创建公益清单。",
+      "noSitesOrLists": "尚无据点或公益清单"
     },
     "members": {
       "title": "成员与邀请",
