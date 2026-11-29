@@ -127,6 +127,7 @@
     "ALREADY_MEMBER": "你已經是此組織的成員",
     "EVENT_UNAVAILABLE": "所選事件不存在、已合併或已下架",
     "PERMIT_INVALID": "許可尚未核准或已過期",
+    "SITE_LIMIT": "組織的未關閉據點已達上限（200 個），關閉不再使用的據點後可再新增",
     "TAX_ID_TAKEN": "此統一編號已有申請中或已通過的組織",
     "ORG_DRAFT_EXISTS": "你已有一份草稿組織，請先完成或撤回",
     "RESUBMIT_TOO_EARLY": "尚未到可重新申請的時間，請稍後再試",

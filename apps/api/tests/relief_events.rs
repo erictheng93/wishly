@@ -550,3 +550,18 @@ async fn unhide_waits_on_org_lock_then_sees_revocation(pool: PgPool) {
         "restored a site of a concurrently revoked org"
     );
 }
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn create_event_is_rate_limited_per_user(pool: PgPool) {
+    let u = user(&pool, "A").await;
+    let o = org(&pool, u.id, "verified").await;
+    member(&pool, o, u.id, "owner").await;
+    // 預填：本小時已用 10 次 → 第 11 次 429
+    sqlx::query("INSERT INTO rate_limits (key, window_start, count) VALUES ($1, to_timestamp(floor(extract(epoch FROM now()) / 3600) * 3600), 10)")
+        .bind(format!("org-event:{}", u.id)).execute(&pool).await.unwrap();
+    let (s, v) = post_ev(&pool, &u.token, o, body("花蓮縣", "2026-10-20")).await;
+    assert_eq!(
+        (s, v["code"].as_str().unwrap()),
+        (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED")
+    );
+}
