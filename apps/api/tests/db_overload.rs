@@ -11,7 +11,7 @@ async fn pool_exhausted_returns_503_with_retry_after(pool: PgPool) {
     // 只有一條連線且被占住：下一個請求在 acquire_timeout 後失敗
     let tiny = PgPoolOptions::new()
         .max_connections(1)
-        .acquire_timeout(Duration::from_millis(300))
+        .acquire_timeout(Duration::from_secs(1))
         .connect_with((*pool.connect_options()).clone())
         .await
         .unwrap();

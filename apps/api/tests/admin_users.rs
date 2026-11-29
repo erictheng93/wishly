@@ -648,7 +648,7 @@ async fn recovery_uses_one_connection_and_rolls_back_on_rate_limit(pool: PgPool)
     let (id, _, email) = email_user(&pool, false, "target").await;
     let single = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
-        .acquire_timeout(std::time::Duration::from_millis(200))
+        .acquire_timeout(std::time::Duration::from_millis(1500))
         .connect_with((*pool.connect_options()).clone())
         .await
         .unwrap();
