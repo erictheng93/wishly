@@ -1464,6 +1464,8 @@ fn render_inner(lang: Lang, kind: &str, title: &str, payload: &Value) -> (String
         format!("{base}/me/claims")
     };
     let dash = format!("{base}/dashboard");
+    // item.reopened / wishlist.closing：與站內信同一落點（清單編輯頁，無 wishlist_id 退回儀表板）
+    let editor = format!("{base}{}", inbox_link(kind, payload));
     let item = payload
         .get("item_title")
         .and_then(Value::as_str)
@@ -1945,10 +1947,10 @@ fn render_inner(lang: Lang, kind: &str, title: &str, payload: &Value) -> (String
             (
                 l.pick(format!("【Wishly】《{title}》即將結束"), format!("[Wishly] \"{title}\" is about to close"), format!("[Wishly] \"{title}\" sắp kết thúc"), format!("[Wishly] \"{title}\" akan segera ditutup")),
                 l.pick(
-                    format!("你的清單《{title}》將於 {at_zh}自動結束，屆時朋友不能再認領。\n要延長或取消期限：{base}/dashboard\n"),
-                    format!("Your list \"{title}\" will close automatically {at_en}, after which friends can no longer claim.\nTo extend or cancel the deadline: {base}/dashboard\n"),
-                    format!("Danh sách \"{title}\" của bạn sẽ tự động kết thúc vào {at_vi}, sau đó bạn bè không thể nhận tặng nữa.\nĐể gia hạn hoặc hủy thời hạn: {base}/dashboard\n"),
-                format!("Wishlist \"{title}\" milikmu akan ditutup otomatis pada {at_id}, setelah itu teman tidak bisa mengklaim lagi.\nUntuk memperpanjang atau membatalkan batas waktu: {base}/dashboard\n"),
+                    format!("你的清單《{title}》將於 {at_zh}自動結束，屆時朋友不能再認領。\n要延長或取消期限：{editor}\n"),
+                    format!("Your list \"{title}\" will close automatically {at_en}, after which friends can no longer claim.\nTo extend or cancel the deadline: {editor}\n"),
+                    format!("Danh sách \"{title}\" của bạn sẽ tự động kết thúc vào {at_vi}, sau đó bạn bè không thể nhận tặng nữa.\nĐể gia hạn hoặc hủy thời hạn: {editor}\n"),
+                format!("Wishlist \"{title}\" milikmu akan ditutup otomatis pada {at_id}, setelah itu teman tidak bisa mengklaim lagi.\nUntuk memperpanjang atau membatalkan batas waktu: {editor}\n"),
             ),
             )
         }
@@ -2007,10 +2009,10 @@ fn render_inner(lang: Lang, kind: &str, title: &str, payload: &Value) -> (String
         "item.reopened" => (
             l.pick(format!("【Wishly】《{title}》有品項重新開放認領"), format!("[Wishly] An item on \"{title}\" is open again"), format!("[Wishly] Có món trong \"{title}\" được mở lại"), format!("[Wishly] Ada barang di \"{title}\" yang dibuka lagi")),
             l.pick(
-                format!("《{title}》有品項重新開放認領。\n{base}/dashboard\n"),
-                format!("An item on \"{title}\" is open for claiming again.\n{base}/dashboard\n"),
-                format!("Có món trong \"{title}\" được mở lại để nhận.\n{base}/dashboard\n"),
-                format!("Ada barang di \"{title}\" yang dibuka lagi untuk diklaim.\n{base}/dashboard\n"),
+                format!("《{title}》有品項重新開放認領。\n{editor}\n"),
+                format!("An item on \"{title}\" is open for claiming again.\n{editor}\n"),
+                format!("Có món trong \"{title}\" được mở lại để nhận.\n{editor}\n"),
+                format!("Ada barang di \"{title}\" yang dibuka lagi untuk diklaim.\n{editor}\n"),
             ),
         ),
         "birthday.friend" => {
@@ -2282,6 +2284,19 @@ mod tests {
             assert!(inbox_link(kind, &p).starts_with('/'), "{kind}");
         }
         assert!(!KINDS.contains(&"event.reminder"));
+    }
+
+    #[test]
+    fn email_link_matches_inbox_link_for_editor_kinds() {
+        for k in ["item.reopened", "wishlist.closing"] {
+            for l in [Lang::Zh, Lang::Hans, Lang::En, Lang::Vi, Lang::Id] {
+                let (_, b) = render_lang(l, k, "T", &json!({"wishlist_id": "w-1"}));
+                assert!(b.contains("/lists/w-1/edit"), "{k} {l:?}");
+                assert!(!b.contains("/dashboard"), "{k} {l:?}");
+                let (_, b) = render_lang(l, k, "T", &json!({}));
+                assert!(b.contains("/dashboard"), "{k} {l:?}");
+            }
+        }
     }
 
     #[test]
