@@ -13,6 +13,7 @@ playwright-report/
 test-results/
 apps/web/qa/out/
 apps/web/coverage/
+apps/web/.shots/
 apps/web/npm-audit.json
 .claude/worktrees/
 
