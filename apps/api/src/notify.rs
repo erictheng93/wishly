@@ -74,7 +74,7 @@ pub async fn enqueue_claim_confirmation<'e, E: sqlx::PgExecutor<'e>>(
     Ok(())
 }
 
-/// 通知清單管理者：個人清單給 owner_id；組織清單給未停用的 owner / coordinator。payload 併入 wishlist_id。
+/// 通知清單管理者：個人清單給 owner_id；組織清單給未停用、未停權的 owner / coordinator。payload 併入 wishlist_id。
 pub async fn enqueue_owner<'e, E: sqlx::PgExecutor<'e>>(
     ex: E,
     wishlist_id: Uuid,
@@ -88,7 +88,7 @@ pub async fn enqueue_owner<'e, E: sqlx::PgExecutor<'e>>(
            JOIN LATERAL (
              SELECT w.owner_id AS uid WHERE w.org_id IS NULL
              UNION
-             SELECT m.user_id FROM org_members m JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL
+             SELECT m.user_id FROM org_members m JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL AND u.blocked_at IS NULL
               WHERE w.org_id IS NOT NULL AND m.org_id = w.org_id AND m.disabled_at IS NULL AND m.role IN ('owner', 'coordinator')
            ) r ON true
           WHERE w.id = $1")
@@ -96,7 +96,7 @@ pub async fn enqueue_owner<'e, E: sqlx::PgExecutor<'e>>(
     Ok(())
 }
 
-/// 通知組織的管理者：owner 與 coordinator（未停用、帳號未刪除；volunteer 不收）。
+/// 通知組織的管理者：owner 與 coordinator（未停用、帳號未刪除未停權；volunteer 不收）。
 pub async fn enqueue_org_owners<'e, E: sqlx::PgExecutor<'e>>(
     ex: E,
     org_id: Uuid,
@@ -106,7 +106,7 @@ pub async fn enqueue_org_owners<'e, E: sqlx::PgExecutor<'e>>(
     sqlx::query(
         "INSERT INTO notifications (user_id, channel, kind, payload)
          SELECT m.user_id, 'email'::notification_channel, $2, $3
-           FROM org_members m JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL
+           FROM org_members m JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL AND u.blocked_at IS NULL
           WHERE m.org_id = $1 AND m.disabled_at IS NULL AND m.role IN ('owner', 'coordinator')",
     )
     .bind(org_id)
@@ -1851,10 +1851,11 @@ fn render_inner(lang: Lang, kind: &str, title: &str, payload: &Value) -> (String
         ),
         "staff.digest" => {
             // 只列 payload 有的鍵（依角色分流，見 notify_jobs::staff_digest_tick）
-            const ITEMS: [(&str, [&str; 4]); 6] = [
+            const ITEMS: [(&str, [&str; 4]); 7] = [
                 ("reports", ["待處理檢舉", "Open reports", "Báo cáo chờ xử lý", "Laporan menunggu"]),
                 ("refunds", ["現金退款", "cash refunds", "hoàn tiền mặt", "pengembalian dana tunai"]),
                 ("orgs", ["待審組織", "organizations to review", "tổ chức chờ duyệt", "organisasi perlu ditinjau"]),
+                ("orgs_unmanaged", ["無有效管理者的組織", "organizations with no active manager", "tổ chức không có người quản lý", "organisasi tanpa pengelola aktif"]),
                 ("permits", ["待審許可", "permits to review", "giấy phép chờ duyệt", "izin perlu ditinjau"]),
                 ("orders", ["待處理訂單", "orders to handle", "đơn cần xử lý", "pesanan perlu diurus"]),
                 ("failed", ["寄送失敗通知", "failed notifications", "thông báo gửi lỗi", "notifikasi gagal terkirim"]),

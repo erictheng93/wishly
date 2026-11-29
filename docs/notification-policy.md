@@ -31,7 +31,7 @@
 | 金流 | `topup.credited`、`cash_refund.updated`、`wallet.frozen`、`wallet.unfrozen`、`wallet.chargeback`、`order.failed`、`order.partial_refund`、`funding.expired`、`funding.released`、`item.removed` |
 | 組織與治理 | `org.invite`、`org.review`、`org.permit_reviewed`、`org.permit_rejected`、`org.permit_revoked`、`org.permit_expiring`、`org.permit_expired`、`org.event_hidden`、`org.event_restored`、`wishlist.moderated` |
 | 緊急期限 | `site.paused`、`wishlist.closing` |
-| 營運 | `staff.digest`（依營運角色只列負責件數：moderator 檢舉 / 組織 / 許可、finance 現金退款 / 訂單、寄送失敗只給 admin，admin 全部；support 不寄）；待審組織另附「逾期」件數（`orgs_overdue`，簡化定義＝等待超過 5 個日曆天；後台組織列表的逾期是超過 3 個工作日，兩者刻意不同，SQL 內不算工作日） |
+| 營運 | `staff.digest`（依營運角色只列負責件數：moderator 檢舉 / 組織 / 許可、finance 現金退款 / 訂單、寄送失敗只給 admin，admin 全部；support 不寄）；待審組織另附「逾期」件數（`orgs_overdue`，簡化定義＝等待超過 5 個日曆天；後台組織列表的逾期是超過 3 個工作日，兩者刻意不同，SQL 內不算工作日；另附「無有效管理者的組織」件數 `orgs_unmanaged`＝verified 且沒有未停用、未停權的 owner / coordinator，>0 才列，只給營運參考，不自動關閉據點） |
 
 ### 第二級：不可關閉，09:00 才寄（`Daytime`）
 
@@ -60,6 +60,8 @@
 ### 第四級：會員不寄，只留站內（`InAppOnly`）
 
 `claim.confirmation`、`friend.accepted`、`item.reopened`、`claim.cancelled_by_donor`、`topup.expired`、`wishlist.supported`、`report.resolved`、`support.replied`、`profile.date_soon`。
+
+組織據點的 `item.reopened`、`wishlist.closing` 與其他清單管理者通知一致，寄給組織所有未停用、未停權、未刪除的 owner / coordinator（個人清單仍只給 owner_id）；`enqueue_owner` / `enqueue_org_owners` 同樣不寄給被停權的成員。
 
 `report.resolved`（檢舉結案回饋）只發給登入的檢舉者，訪客與匿名檢舉者不通知；歸類為帳號類（不可關閉站內）、只留站內。payload 只有 `outcome`（`actioned` / `dismissed`），不含被檢舉對象、被檢舉者身分或 staff 備註；同一次批次結案（下架清單、停權使用者、撤銷組織）每位檢舉者只收一則。
 

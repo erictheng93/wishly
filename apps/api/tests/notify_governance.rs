@@ -360,3 +360,38 @@ async fn staff_digest_counts_overdue_orgs(pool: PgPool) {
     let (_, body) = notify::render_lang(notify::Lang::Zh, "staff.digest", "", &p);
     assert!(body.contains("待審組織 2 (1 件逾期)"), "{body}");
 }
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn staff_digest_counts_unmanaged_verified_orgs(pool: PgPool) {
+    init();
+    let admin = staff(&pool, "admin").await;
+    let a = user(&pool, "a").await;
+    let b = user(&pool, "b").await;
+    // 有有效管理者的組織不計；只剩已停權 coordinator 的、完全沒成員的組織計入
+    let ok = org(&pool, a.id, "verified").await;
+    member(&pool, ok, a.id, "owner").await;
+    let bad = org(&pool, a.id, "verified").await;
+    member(&pool, bad, b.id, "coordinator").await;
+    org(&pool, a.id, "verified").await;
+    sqlx::query("UPDATE users SET blocked_at=now() WHERE id=$1")
+        .bind(b.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(notify_jobs::staff_digest_tick(&pool).await.unwrap(), 1);
+    let p: serde_json::Value = sqlx::query_scalar(
+        "SELECT payload FROM notifications WHERE user_id=$1 AND kind='staff.digest'",
+    )
+    .bind(admin.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(p["orgs_unmanaged"].as_i64(), Some(2), "{p}");
+    let (_, body) = notify::render_lang(notify::Lang::En, "staff.digest", "", &p);
+    assert!(
+        body.contains("organizations with no active manager 2"),
+        "{body}"
+    );
+    let (_, body) = notify::render_lang(notify::Lang::Zh, "staff.digest", "", &p);
+    assert!(body.contains("無有效管理者的組織 2"), "{body}");
+}

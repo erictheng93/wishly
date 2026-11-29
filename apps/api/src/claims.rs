@@ -890,8 +890,11 @@ pub async fn expire_due(pool: &sqlx::PgPool) -> Result<usize, sqlx::Error> {
              FROM x JOIN wishlist_items i ON i.id = x.item_id JOIN wishlists w ON w.id = i.wishlist_id),
          nw AS (
            INSERT INTO notifications (user_id, channel, kind, payload)
-           SELECT w.owner_id, 'email'::notification_channel, 'item.reopened', jsonb_build_object('wishlist_id', w.id, 'item_id', r.id)
+           SELECT g.uid, 'email'::notification_channel, 'item.reopened', jsonb_build_object('wishlist_id', w.id, 'item_id', r.id)
              FROM r JOIN wishlists w ON w.id = r.wishlist_id
+             JOIN LATERAL (SELECT w.owner_id AS uid WHERE w.org_id IS NULL
+                           UNION SELECT m.user_id FROM org_members m JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL AND u.blocked_at IS NULL
+                            WHERE w.org_id IS NOT NULL AND m.org_id = w.org_id AND m.disabled_at IS NULL AND m.role IN ('owner', 'coordinator')) g ON true
             WHERE w.status = 'active' AND (w.closes_at IS NULL OR w.closes_at > now()))
          SELECT DISTINCT wishlist_id, (SELECT count(*) FROM x) FROM r")
         .bind(actx.ip).bind(actx.request_id).bind(actx.user_agent)
