@@ -60,3 +60,9 @@ export function receiptPrefill(q: Record<string, unknown>): ReceiptPrefill | 'in
   if (!UUID_RE.test(claim) || !UUID_RE.test(item) || !/^[1-9]\d{0,5}$/.test(qty)) return 'invalid'
   return { claim, item, qty: Number(qty) }
 }
+
+// 許可到期倒數：valid_to / today 皆為台北日期 YYYY-MM-DD；已過期或超過 30 天回 null，當天回 0
+export function permitDaysLeft(validTo: string, today: string): number | null {
+  const d = Math.round((Date.parse(validTo) - Date.parse(today)) / 86400000)
+  return d >= 0 && d <= 30 ? d : null
+}

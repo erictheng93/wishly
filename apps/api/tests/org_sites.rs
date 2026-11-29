@@ -227,6 +227,75 @@ async fn list_sites_for_members_only(pool: PgPool) {
     );
 }
 
+/// 據點列表的彙總數字：沿用 OPEN_SQL（quantity 品項看 qty_claimed < qty_needed）、排除 support / 已刪除品項與已作廢實收
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn list_sites_has_item_and_receipt_totals(pool: PgPool) {
+    let f = fx(&pool).await;
+    let (_, v) = create_site(&pool, &f, &f.coord.token, body(&f)).await;
+    let wl = id(&v);
+    let empty = id(&create_site(&pool, &f, &f.coord.token, body(&f)).await.1);
+    let full = relief_item(&pool, wl).await; // 10/10 認領滿
+    let open = relief_item(&pool, wl).await; // 3/10
+    let gone = relief_item(&pool, wl).await; // 已刪除
+    sqlx::query("UPDATE wishlist_items SET qty_claimed = 10 WHERE id = $1")
+        .bind(full)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE wishlist_items SET qty_claimed = 3 WHERE id = $1")
+        .bind(open)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE wishlist_items SET deleted_at = now() WHERE id = $1")
+        .bind(gone)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let other: Uuid = sqlx::query_scalar("INSERT INTO wishlists(owner_id,type,slug,title,visibility,status) SELECT id,'personal','sup0000001','x','public','active' FROM users LIMIT 1 RETURNING id")
+        .fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO wishlist_items(wishlist_id,title,qty_needed,funding_mode,support_wishlist_id,category,urgency) VALUES($1,'支持',1,'support',$2,'water','low')")
+        .bind(wl).bind(other).execute(&pool).await.unwrap();
+    for (item, qty, voided) in [(full, 4, false), (open, 2, false), (open, 5, true)] {
+        sqlx::query("INSERT INTO receipts(item_id,wishlist_id,qty,recorded_by,voided_at) VALUES($1,$2,$3,$4,CASE WHEN $5 THEN now() END)")
+            .bind(item).bind(wl).bind(qty).bind(f.coord.id).bind(voided).execute(&pool).await.unwrap();
+    }
+    let (s, _, l) = call(
+        &pool,
+        "GET",
+        &format!("/orgs/{}/sites", f.org),
+        &ck(&f.coord.token),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let row = |i: Uuid| {
+        l.as_array()
+            .unwrap()
+            .iter()
+            .find(|x| id(x) == i)
+            .unwrap()
+            .clone()
+    };
+    let (a, b) = (row(wl), row(empty));
+    assert_eq!(
+        (
+            a["items_total"].clone(),
+            a["items_open"].clone(),
+            a["received_total"].clone()
+        ),
+        (json!(2), json!(1), json!(6))
+    );
+    assert_eq!(
+        (
+            b["items_total"].clone(),
+            b["items_open"].clone(),
+            b["received_total"].clone()
+        ),
+        (json!(0), json!(0), json!(0))
+    );
+}
+
 #[sqlx::test(migrations = "../../db/migrations")]
 async fn publish_requires_verified_org_and_valid_permit(pool: PgPool) {
     let f = fx(&pool).await;

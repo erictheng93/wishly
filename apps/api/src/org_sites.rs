@@ -6,7 +6,7 @@ use crate::{
     orgs::{audit_user, require_role},
     session::CurrentUser,
     validate,
-    wishlists::{check_phone, load_owned, new_slug, save_address, W, WCOLS},
+    wishlists::{check_phone, load_owned, new_slug, save_address, OPEN_SQL, W, WCOLS},
     AppState,
 };
 use axum::{
@@ -185,8 +185,12 @@ struct SiteRow {
     #[sqlx(flatten)]
     w: W,
     paused_reason: Option<String>,
+    items_total: i64,
+    items_open: i64,
+    received_total: i64,
 }
 
+/// 每列另帶 items_total / items_open / received_total 三個彙總（同一句查詢，無額外往返）。
 /// 每列多一個 paused_reason（讀取時推導，不存欄位）：停止服務（撤銷降為草稿或 site_status=paused）時依序為
 /// revoked（組織被撤銷）、event_hidden（事件下架中）、permit（許可未核准或已過期），其餘為 null（手動暫停）
 async fn list(u: CurrentUser, State(st): State<AppState>, Path(org): Path<Uuid>) -> R<Json<Value>> {
@@ -198,8 +202,13 @@ async fn list(u: CurrentUser, State(st): State<AppState>, Path(org): Path<Uuid>)
                      WHEN EXISTS (SELECT 1 FROM relief_events e WHERE e.id = wishlists.event_id AND e.moderation_status = 'hidden') THEN 'event_hidden'
                      WHEN NOT EXISTS (SELECT 1 FROM org_permits p WHERE p.id = wishlists.permit_id AND p.status = 'approved'
                                       AND (now() AT TIME ZONE 'Asia/Taipei')::date BETWEEN p.valid_from AND p.valid_to) THEN 'permit'
-                END AS paused_reason
-           FROM wishlists WHERE org_id = $1 AND deleted_at IS NULL ORDER BY id DESC"
+                END AS paused_reason,
+                COALESCE(it.total, 0) AS items_total, COALESCE(it.open, 0) AS items_open,
+                (SELECT COALESCE(sum(r.qty), 0)::bigint FROM receipts r WHERE r.wishlist_id = wishlists.id AND r.voided_at IS NULL) AS received_total
+           FROM wishlists
+           LEFT JOIN LATERAL (SELECT count(*) AS total, count(*) FILTER (WHERE {OPEN_SQL}) AS open FROM wishlist_items
+                               WHERE wishlist_id = wishlists.id AND deleted_at IS NULL AND funding_mode <> 'support') it ON true
+          WHERE org_id = $1 AND deleted_at IS NULL ORDER BY id DESC"
     )))
     .bind(org)
     .fetch_all(&st.pool)
@@ -209,6 +218,10 @@ async fn list(u: CurrentUser, State(st): State<AppState>, Path(org): Path<Uuid>)
             .map(|r| {
                 let mut v = r.w.json();
                 v["paused_reason"] = json!(r.paused_reason);
+                // 只回彙總數字，不含認領 / 捐助者資料（D58）；items_open 沿用 wishlists::OPEN_SQL
+                v["items_total"] = json!(r.items_total);
+                v["items_open"] = json!(r.items_open);
+                v["received_total"] = json!(r.received_total);
                 v
             })
             .collect(),
