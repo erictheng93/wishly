@@ -127,6 +127,8 @@ async fn create(
     }
     let area = opt_text(&b.area_note, "/area_note", 200)?;
     let desc = opt_text(&b.description, "/description", 2000)?;
+    // tx 外計數，429 不被 rollback
+    crate::ratelimit::check_pool(&st.pool, &format!("org-event:{}", u.id), 10, 3600).await?;
     let mut tx = st.pool.begin().await?;
     let v: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "WITH e AS (INSERT INTO relief_events (slug,name,hazard_type,counties,area_note,occurred_on,description,created_by_org)
