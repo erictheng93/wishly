@@ -609,6 +609,7 @@
       "noDocs": "Belum ada dokumen",
       "permits": "Izin penggalangan dana",
       "noPermits": "Belum ada izin",
+      "noPermitHint": "Tidak ada izin yang berlaku: setelah disetujui, organisasi hanya dapat membuka daftar amal",
       "validRange": "{from} ~ {to}",
       "reviewNote": "Catatan peninjauan",
       "members": "Anggota",

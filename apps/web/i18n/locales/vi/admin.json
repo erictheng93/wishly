@@ -609,6 +609,7 @@
       "noDocs": "Chưa có tài liệu",
       "permits": "Giấy phép gây quỹ",
       "noPermits": "Chưa có giấy phép",
+      "noPermitHint": "Không có giấy phép hợp lệ: sau khi được duyệt, tổ chức chỉ có thể mở danh sách từ thiện",
       "validRange": "{from} ~ {to}",
       "reviewNote": "Ghi chú duyệt",
       "members": "Thành viên",

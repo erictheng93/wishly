@@ -12,11 +12,12 @@ export function taxIdOk(s: string): boolean {
 export type OrgForm = Record<string, any> & { verification_status?: string, flagged_fields?: string[], documents?: { kind: string }[] }
 
 // 依缺漏欄位決定從第幾步繼續
-export function stepOf(o: OrgForm, permits: unknown[] = []): 1 | 2 | 3 | 4 {
+// charity＝公益清單開關開啟：勸募許可改選填（登記證照舊必填）
+export function stepOf(o: OrgForm, permits: unknown[] = [], charity = false): 1 | 2 | 3 | 4 {
   if (!o.legal_name || !o.display_name || !o.org_type || !taxIdOk(o.tax_id ?? '') || !o.registration_no || !o.authority) return 1
   if (!o.rep_name || !o.contact_name || !o.contact_phone || !o.public_email) return 2
   const kinds = new Set((o.documents ?? []).map(d => d.kind))
-  if (!kinds.has('registration') || !kinds.has('permit') || !permits.length) return 3
+  if (!kinds.has('registration') || (!charity && (!kinds.has('permit') || !permits.length))) return 3
   return 4
 }
 
@@ -27,10 +28,13 @@ export function editable(o: OrgForm, field: string): boolean {
 }
 
 // 申請第 3 步（文件與許可）能否往下：至少 1 份登記證與 1 筆許可；已選許可檔卻沒按「新增」要先擋。回傳錯誤 i18n key
-export function permitStepError(o: OrgForm | null, permits: unknown[], pendingFile: boolean): string | null {
+// charity 開啟時許可選填，但填到一半（有字號 / 日期卻沒新增）仍擋；關閉時不看 partial，行為與舊版相同
+export function permitStepError(o: OrgForm | null, permits: unknown[], pendingFile: boolean, charity = false, partial = false): string | null {
   if (pendingFile) return 'org.apply.permitPending'
+  if (charity && partial) return 'org.apply.permitPartial'
   const hasReg = (o?.documents ?? []).some(d => d.kind === 'registration')
-  return hasReg && permits.length ? null : 'org.apply.docsRequired'
+  if (hasReg && (charity || permits.length)) return null
+  return charity ? 'org.apply.regRequired' : 'org.apply.docsRequired'
 }
 
 export type NextStep = { key: 'event' | 'site' | 'live' | 'list' | 'liveList', done: boolean }

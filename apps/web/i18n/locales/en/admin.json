@@ -609,6 +609,7 @@
       "noDocs": "No documents",
       "permits": "Fundraising permits",
       "noPermits": "No permits",
+      "noPermitHint": "No valid permit: once approved, this organization can only open charity lists",
       "validRange": "{from} ~ {to}",
       "reviewNote": "Review note",
       "members": "Members",

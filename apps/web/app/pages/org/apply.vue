@@ -6,6 +6,7 @@ useHead({ title: () => t('org.apply.title') })
 const { api } = useApi()
 const { user, fetchMe } = useAuth()
 const { switchTo } = useOrgMode()
+const charityOn = await useCharityEnabled()
 
 const org = ref<any>(null)
 const form = reactive<Record<string, string>>({})
@@ -37,7 +38,7 @@ async function reload(first = false) {
   org.value = o
   for (const f of FIELDS) form[f] = o[f] ?? ''
   await loadPermits()
-  if (first) step.value = o.verification_status === 'needs_changes' ? 1 : stepOf(o, permits.value)
+  if (first) step.value = o.verification_status === 'needs_changes' ? 1 : stepOf(o, permits.value, charityOn.value)
 }
 async function loadPermits() { permits.value = await api(`/orgs/${org.value.id}/permits`) }
 async function run(fn: () => Promise<void>) {
@@ -88,7 +89,7 @@ function showErr() {
 }
 // 第 3 步：登記證與許可沒備齊（或許可檔選了卻沒按新增）就停在這裡，不等送出被後端 422 退回
 function next3() {
-  const bad = permitStepError(org.value, permits.value, !!permitFile.value)
+  const bad = permitStepError(org.value, permits.value, !!permitFile.value, charityOn.value, !!(permit.permit_no || permit.valid_from || permit.valid_to))
   if (bad) { err.value = t(bad); showErr(); return }
   err.value = ''; step.value++
 }
@@ -161,7 +162,8 @@ const withdraw = () => run(async () => { await api(`/orgs/${org.value.id}/withdr
           <input type="file" accept="application/pdf,image/jpeg,image/png" aria-labelledby="ap-reg" :disabled="busy" @change="onFile('registration', $event)">
           <span class="ap-file-btn" aria-hidden="true">{{ $t('org.apply.chooseFile') }}</span><span class="ap-file-name" aria-hidden="true">{{ regName || $t('org.apply.noFile') }}</span>
         </label>
-        <h3 id="ap-permit">{{ $t('org.apply.permitDoc') }}</h3>
+        <h3 id="ap-permit">{{ $t(charityOn ? 'org.apply.permitDocOptional' : 'org.apply.permitDoc') }}</h3>
+        <p v-if="charityOn" class="c-mute" data-testid="permit-optional">{{ $t('org.apply.permitOptional') }}</p>
         <ul><li v-for="p in permits" :key="p.id">{{ p.permit_no }}　{{ p.valid_from }} ~ {{ p.valid_to }}</li></ul>
         <div class="ap-permit">
           <label class="c-field"><span>{{ $t('org.apply.permitNo') }}</span><input v-model="permit.permit_no"></label>
@@ -180,7 +182,7 @@ const withdraw = () => run(async () => { await api(`/orgs/${org.value.id}/withdr
         <dl class="c-dl"><template v-for="f in FIELDS" :key="f"><template v-if="form[f]"><dt class="c-mute">{{ $t(`org.apply.f.${f}`) }}</dt><dd>{{ f === 'org_type' ? $t(`org.apply.type.${form[f]}`) : form[f] }}</dd></template></template>
           <!-- 送出前確認文件也到齊（第 3 步的上傳結果） -->
           <dt class="c-mute">{{ $t('org.apply.regDoc') }}</dt><dd><span v-for="d in docs('registration')" :key="d.id">{{ d.content_type }} · {{ Math.ceil(d.size_bytes / 1024) }} KB</span><span v-if="!docs('registration').length">—</span></dd>
-          <dt class="c-mute">{{ $t('org.apply.permitDoc') }}</dt><dd><span v-for="pm in permits" :key="pm.id">{{ pm.permit_no }}　{{ pm.valid_from }} ~ {{ pm.valid_to }}</span><span v-if="!permits.length">—</span></dd>
+          <dt class="c-mute">{{ $t(charityOn ? 'org.apply.permitDocOptional' : 'org.apply.permitDoc') }}</dt><dd><span v-for="pm in permits" :key="pm.id">{{ pm.permit_no }}　{{ pm.valid_from }} ~ {{ pm.valid_to }}</span><span v-if="!permits.length">{{ charityOn ? $t('org.apply.permitNone') : '—' }}</span></dd>
         </dl>
         <label class="c-switch"><input v-model="agree" type="checkbox"> {{ $t('org.apply.agree') }}</label>
         <p class="c-mute">{{ $t('org.apply.reviewEta') }}</p>

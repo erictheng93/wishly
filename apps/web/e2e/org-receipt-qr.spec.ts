@@ -69,7 +69,7 @@ test('申請精靈第 3 步：沒有文件停在第 3 步；選了許可檔沒�
   // 沒有任何文件
   await p.setViewportSize({ width: 390, height: 844 })
   await p.getByRole('button', { name: '下一步' }).click()
-  const docsErr = p.getByText('請至少上傳 1 份登記證文件，並新增 1 筆許可')
+  const docsErr = p.getByText('請至少上傳 1 份登記證文件', { exact: true }) // 公益清單開啟：許可選填，訊息只提登記證
   await expect(docsErr).toBeVisible()
   // 錯誤在頁面最上方、按鈕在最下方：手機視窗內（非 fullPage）必須看得到錯誤
   await expect(docsErr).toBeInViewport()
