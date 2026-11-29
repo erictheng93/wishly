@@ -152,7 +152,7 @@ pub const REPORT_RETENTION_SQL: &str = "UPDATE content_reports r SET snapshot = 
          WHEN r.reason = 'personal_info'
            OR EXISTS (SELECT 1 FROM users u WHERE u.id = r.reported_user_id AND u.deleted_at IS NOT NULL)
            OR EXISTS (SELECT 1 FROM wishlists w LEFT JOIN users o ON o.id = w.owner_id WHERE w.id = r.wishlist_id
-                        AND (w.deleted_at IS NOT NULL OR w.status = 'archived' OR o.deleted_at IS NOT NULL))
+                        AND (w.deleted_at IS NOT NULL OR w.status = 'archived' OR (w.org_id IS NULL AND o.deleted_at IS NOT NULL)))
            THEN interval '7 days'
          WHEN r.status = 'dismissed' THEN interval '30 days'
          ELSE interval '365 days' END";

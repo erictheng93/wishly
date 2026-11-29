@@ -35,6 +35,8 @@ type Donation = (
     String,
     String,
     Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 /// 觀看者與個人頁主人的關係，供欄位可見性判斷（Task 4、5 共用）
@@ -313,12 +315,13 @@ async fn profile(
            WHERE k.user_id = $1 AND k.status IN ('pledged', 'captured')
              AND ($3 OR (NOT k.is_anonymous AND (k.visibility::text = 'public' OR (k.visibility::text = 'friends' AND $4)))))
          SELECT d.kind, i.title, d.qty, d.points, d.status, d.created_at,
-                w.slug::text, w.title, o.display_name, o.handle
+                w.slug::text, w.title, o.display_name, o.handle, g.display_name, g.slug::text
          FROM d
          JOIN wishlist_items i ON i.id = d.item_id
          JOIN wishlists w ON w.id = i.wishlist_id
-         JOIN users o ON o.id = w.owner_id AND o.blocked_at IS NULL
-         WHERE w.deleted_at IS NULL AND w.moderation_status = 'ok' AND w.status IN ('active', 'closed')
+         JOIN users o ON o.id = w.owner_id
+         LEFT JOIN organizations g ON g.id = w.org_id
+         WHERE (w.org_id IS NOT NULL OR o.blocked_at IS NULL) AND w.deleted_at IS NULL AND w.moderation_status = 'ok' AND w.status IN ('active', 'closed')
            AND NOT surprise_locked(w.surprise_mode, w.event_date)
            AND (w.visibility::text = 'public'
                 OR w.owner_id = $2
@@ -327,9 +330,11 @@ async fn profile(
                 OR (w.visibility::text = 'selected' AND EXISTS (SELECT 1 FROM close_friends c WHERE c.owner_id = w.owner_id AND c.friend_id = $2)))
          ORDER BY d.created_at DESC, d.id DESC LIMIT 50")
         .bind(uid).bind(viewer).bind(is_self).bind(friend).fetch_all(&st.pool).await?;
-    let donations: Vec<Value> = rows.into_iter().map(|(kind, it, qty, points, status, at, slug, wt, on, oh)| json!({
+    let donations: Vec<Value> = rows.into_iter().map(|(kind, it, qty, points, status, at, slug, wt, on, oh, gn, gs)| json!({
         "kind": kind, "item_title": it, "qty": qty, "points": points, "status": status, "created_at": at,
-        "wishlist": { "slug": slug, "title": wt, "owner": { "display_name": on, "handle": oh } } })).collect();
+        "wishlist": { "slug": slug, "title": wt,
+                      "owner": if gn.is_some() { Value::Null } else { json!({ "display_name": on, "handle": oh }) },
+                      "org": gn.map(|n| json!({ "name": n, "slug": gs })) } })).collect();
 
     let links = crate::user_links::visible(&st.pool, uid).await?;
     let dates = crate::user_dates::visible(&st.pool, uid, rel).await?;

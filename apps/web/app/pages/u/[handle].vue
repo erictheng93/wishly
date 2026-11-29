@@ -181,7 +181,7 @@ async function sendReport() {
           <strong>{{ d.item_title }}{{ d.kind === 'pledge' ? $t('me.profile.pledgePts', { pts: d.points }) : $t('me.profile.qty', { qty: d.qty }) }}</strong>
           <span v-if="p.relation === 'self'" class="c-badge">{{ statusLabel(d.status) }}</span>
           <div class="c-mute">
-            <NuxtLink v-if="d.wishlist.owner.handle" :to="`/u/${d.wishlist.owner.handle}`">{{ $t('me.profile.to', { name: d.wishlist.owner.display_name }) }}</NuxtLink><template v-else>{{ $t('me.profile.to', { name: d.wishlist.owner.display_name }) }}</template>・
+            <NuxtLink v-if="d.wishlist.org" :to="localizedPath(`/o/${d.wishlist.org.slug}`, $i18n.locale)">{{ $t('me.profile.to', { name: d.wishlist.org.name }) }}</NuxtLink><NuxtLink v-else-if="d.wishlist.owner.handle" :to="`/u/${d.wishlist.owner.handle}`">{{ $t('me.profile.to', { name: d.wishlist.owner.display_name }) }}</NuxtLink><template v-else>{{ $t('me.profile.to', { name: d.wishlist.owner.display_name }) }}</template>・
             <NuxtLink v-if="d.wishlist.slug" :to="`/s/${d.wishlist.slug}`">{{ d.wishlist.title }}</NuxtLink><template v-else>{{ d.wishlist.title }}</template>
             ・{{ new Date(d.created_at).toLocaleDateString(dateLocale) }}
           </div>

@@ -10,7 +10,7 @@ type Tx<'a> = Transaction<'a, Postgres>;
 /// 清單可公開提供（別名 `w` 清單、`o` 擁有者）；與公開頁同一套規則。
 pub const TARGET_LIVE_SQL: &str = concat!(
     "w.deleted_at IS NULL AND w.visibility = 'public' AND w.status = 'active' AND w.moderation_status = 'ok' \
-     AND (w.closes_at IS NULL OR w.closes_at > now()) AND o.deleted_at IS NULL AND o.blocked_at IS NULL \
+     AND (w.closes_at IS NULL OR w.closes_at > now()) AND (w.org_id IS NOT NULL OR (o.deleted_at IS NULL AND o.blocked_at IS NULL)) \
      AND (w.type <> 'relief' OR (",
     crate::public::live_site!(),
     "))"

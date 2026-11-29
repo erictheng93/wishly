@@ -470,7 +470,7 @@ async fn moderation_history(
     if !exists {
         return Err(AppError::NotFound);
     }
-    const SCOPE: &str = "(r.reported_user_id = $1 OR r.wishlist_id IN (SELECT id FROM wishlists WHERE owner_id = $1))";
+    const SCOPE: &str = "(r.reported_user_id = $1 OR r.wishlist_id IN (SELECT id FROM wishlists WHERE owner_id = $1 AND org_id IS NULL))";
     let counts: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT jsonb_build_object('total', count(*), 'open', count(*) FILTER (WHERE r.status = 'open'),
            'actioned', count(*) FILTER (WHERE r.status = 'actioned'), 'dismissed', count(*) FILTER (WHERE r.status = 'dismissed'))
