@@ -35,7 +35,7 @@ useSeoMeta({
             <a v-if="org.public_phone" class="x-nw" :href="`tel:${org.public_phone}`">{{ org.public_phone }}</a>
           </p>
           <p v-for="p in org.permits" :key="p.permit_no + p.valid_to" class="g-mute x-trust">{{ $t('guest.relief.permit', { no: p.permit_no, from: p.valid_from, to: p.valid_to }) }}</p>
-          <p v-if="org.received_qty > 0" class="g-mute x-trust">{{ $t('guest.relief.receivedQty', { n: org.received_qty.toLocaleString() }) }}</p>
+          <p v-if="org.received_qty > 0" class="g-mute x-trust">{{ $t('guest.relief.receivedQty', { n: org.received_qty.toLocaleString(intlLocale()) }) }}</p>
         </div>
       </header>
       <h2 class="x-h2">{{ $t('guest.relief.orgSites') }}</h2>
