@@ -1,14 +1,19 @@
 <script setup lang="ts">
 // 建立據點：選事件與有效的勸募許可，成功後進入清單編輯頁加品項
+// ?general=1＝公益清單模式（組織的常態清單，不選事件與許可）；開關關閉時直接導回主控台（後端本來就會 422，不如不給表單）
 definePageMeta({ middleware: 'auth' })
 const { t } = useI18n()
-useHead({ title: () => t('org.relief.stNewTitle') })
-const { api } = useApi()
 const id = useRoute().params.id as string
+const charityOn = await useCharityEnabled()
+const general = useRoute().query.general === '1'
+if (general && !charityOn.value) await navigateTo(`/orgs/${id}`, { replace: true })
+useHead({ title: () => t(general ? 'org.relief.gNewTitle' : 'org.relief.stNewTitle') })
+const { api } = useApi()
 const f = reactive({ title: '', description: '', event_id: (useRoute().query.event as string) || '', permit_id: '', site_address: '', recipient_name: '', recipient_phone: '', claim_ttl_hours: 48 as number | null })
 const events = ref<any[]>([]), permits = ref<any[]>([])
 const busy = ref(false), err = ref('')
 onMounted(async () => {
+  if (general) return
   try {
     const [ev, pm] = await Promise.all([api(`/orgs/${id}/events`), api(`/orgs/${id}/permits`)])
     events.value = ev.filter((e: any) => e.moderation_status !== 'hidden' && !e.merged_into) // 下架 / 已合併的事件後端會 422
@@ -27,7 +32,7 @@ onMounted(async () => {
 async function submit() {
   err.value = ''; busy.value = true
   try {
-    const r = await api(`/orgs/${id}/sites`, { method: 'POST', body: { ...f, title: f.title.trim(), description: f.description || undefined, claim_ttl_hours: f.claim_ttl_hours ?? undefined } })
+    const r = await api(`/orgs/${id}/sites`, { method: 'POST', body: { ...f, ...(general ? { event_id: undefined, permit_id: undefined } : {}), title: f.title.trim(), description: f.description || undefined, claim_ttl_hours: f.claim_ttl_hours ?? undefined } })
     await navigateTo(`/lists/${r.id}/edit`)
   } catch (e: any) {
     err.value = e.code === 'ORG_NOT_VERIFIED' ? t('org.relief.notVerified') : errMsg(e)
@@ -37,18 +42,19 @@ async function submit() {
 
 <template>
   <main class="c-page">
-    <CreatorHeader :title="$t('org.relief.stNewTitle')" :back="`/orgs/${id}`" />
+    <CreatorHeader :title="$t(general ? 'org.relief.gNewTitle' : 'org.relief.stNewTitle')" :back="`/orgs/${id}`" />
     <form class="c-card fm" @submit.prevent="submit">
+      <p v-if="general" class="c-mute">{{ $t('org.relief.gIntro') }}</p>
       <div class="fm-grid">
-      <label class="c-field"><span>{{ $t('org.relief.stEvent') }}</span>
+      <label v-if="!general" class="c-field"><span>{{ $t('org.relief.stEvent') }}</span>
         <select v-model="f.event_id" name="event_id" required><option value="" disabled>{{ $t('org.relief.stEventPick') }}</option><option v-for="e in events" :key="e.id" :value="e.id">{{ e.name }} · {{ e.occurred_on }}</option></select>
         <NuxtLink :to="`/orgs/${id}/events/new`">{{ $t('org.relief.stNewEvent') }}</NuxtLink>
       </label>
-      <label class="c-field"><span>{{ $t('org.relief.stPermit') }}</span>
+      <label v-if="!general" class="c-field"><span>{{ $t('org.relief.stPermit') }}</span>
         <select v-model="f.permit_id" name="permit_id" required><option value="" disabled>{{ $t('org.relief.stPermitPick') }}</option><option v-for="p in permits" :key="p.id" :value="p.id">{{ p.permit_no }} · {{ p.valid_from }} - {{ p.valid_to }}</option></select>
         <small v-if="!permits.length" class="c-err">{{ $t('org.relief.stNoPermit') }} <NuxtLink :to="`/orgs/${id}#permits`">{{ $t('org.relief.stNoPermitLink') }}</NuxtLink></small>
       </label>
-      <label class="c-field"><span>{{ $t('org.relief.stTitle') }}</span><input v-model="f.title" name="title" maxlength="100" required></label>
+      <label class="c-field"><span>{{ $t(general ? 'org.relief.gTitleLabel' : 'org.relief.stTitle') }}</span><input v-model="f.title" name="title" maxlength="100" required></label>
       <label class="c-field"><span>{{ $t('org.relief.stDesc') }}</span><textarea v-model="f.description" rows="2" /></label>
       <label class="c-field"><span>{{ $t('org.relief.stAddr') }}</span><input v-model="f.site_address" name="site_address" maxlength="200" required></label>
       <label class="c-field"><span>{{ $t('org.relief.stRecipient') }}</span><input v-model="f.recipient_name" name="recipient_name" maxlength="50" required></label>
@@ -56,7 +62,7 @@ async function submit() {
       <label class="c-field"><span>{{ $t('org.relief.stTtl') }}</span><input v-model.number="f.claim_ttl_hours" type="number" inputmode="numeric" min="1" max="720"></label>
       </div>
       <p v-if="err" class="c-err c-errbox" role="alert">{{ err }}</p>
-      <button class="c-btn primary block" :disabled="busy">{{ $t('org.relief.stSubmit') }}</button>
+      <button class="c-btn primary block" :disabled="busy">{{ $t(general ? 'org.relief.gSubmit' : 'org.relief.stSubmit') }}</button>
     </form>
   </main>
 </template>

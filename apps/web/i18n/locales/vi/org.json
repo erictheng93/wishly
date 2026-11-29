@@ -90,7 +90,9 @@
       "next": {
         "event": "Tạo sự kiện cứu trợ",
         "site": "Tạo điểm tiếp nhận",
-        "live": "Đưa điểm tiếp nhận lên hoạt động"
+        "live": "Đưa điểm tiếp nhận lên hoạt động",
+        "list": "Tạo danh sách thiện nguyện",
+        "liveList": "Đăng danh sách"
       },
       "members": "Thành viên & lời mời",
       "events": "Sự kiện cứu trợ",
@@ -131,7 +133,11 @@
       "profile": "Thông tin tổ chức",
       "profileHint": "Tổ chức đã xác minh có thể cập nhật logo, giới thiệu và thông tin liên hệ bất cứ lúc nào mà không cần xét duyệt lại. Không thể sửa thông tin định danh như tên và mã số thuế tại đây.",
       "profileSave": "Lưu thông tin",
-      "profileSaved": "Đã lưu"
+      "profileSaved": "Đã lưu",
+      "sitesAndLists": "Điểm cứu trợ và danh sách thiện nguyện",
+      "newList": "Tạo danh sách thiện nguyện",
+      "kindList": "Danh sách thiện nguyện",
+      "noPermitRelief": "Không có giấy phép quyên góp còn hiệu lực: không thể tạo sự kiện và điểm cứu trợ. Bạn vẫn có thể tạo danh sách thiện nguyện."
     },
     "members": {
       "title": "Thành viên & lời mời",
@@ -273,7 +279,13 @@
       "permitResumeHint": "Chọn giấy phép còn hiệu lực để mở lại điểm đang tạm dừng",
       "evEditTitle": "Sửa sự kiện cứu trợ",
       "evSave": "Lưu",
-      "evSaving": "Đang lưu…"
+      "evSaving": "Đang lưu…",
+      "gNewTitle": "Tạo danh sách thiện nguyện",
+      "gTitleLabel": "Tên danh sách",
+      "gSubmit": "Tạo danh sách thiện nguyện",
+      "gIntro": "Danh sách thiện nguyện là nhu cầu thường xuyên của tổ chức, không gắn với sự kiện cứu trợ hay giấy phép quyên góp. Sau khi tạo, hãy thêm vật phẩm ở trang chỉnh sửa rồi đăng.",
+      "gSite": "Danh sách thiện nguyện",
+      "gSiteStatusLabel": "Trạng thái danh sách"
     },
     "audit": {
       "link": "Nhật ký kiểm tra",

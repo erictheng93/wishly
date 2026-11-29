@@ -90,7 +90,9 @@
       "next": {
         "event": "创建救灾事件",
         "site": "创建据点",
-        "live": "让据点上线"
+        "live": "让据点上线",
+        "list": "创建公益清单",
+        "liveList": "让清单上线"
       },
       "members": "成员与邀请",
       "events": "救灾事件",
@@ -131,7 +133,11 @@
       "profile": "组织资料",
       "profileHint": "已通过认证的组织可随时更新 Logo、简介与联系方式，不需重新审核；名称、统编等身份资料不可在此修改。",
       "profileSave": "保存组织资料",
-      "profileSaved": "已保存"
+      "profileSaved": "已保存",
+      "sitesAndLists": "据点与公益清单",
+      "newList": "新增公益清单",
+      "kindList": "公益清单",
+      "noPermitRelief": "目前没有有效的劝募许可，无法创建救灾事件与据点；仍可创建公益清单。"
     },
     "members": {
       "title": "成员与邀请",
@@ -273,7 +279,13 @@
       "permitResumeHint": "改选有效的许可后，已暂停的据点即可恢复运营",
       "evEditTitle": "编辑救灾事件",
       "evSave": "保存",
-      "evSaving": "保存中…"
+      "evSaving": "保存中…",
+      "gNewTitle": "新增公益清单",
+      "gTitleLabel": "清单名称",
+      "gSubmit": "创建公益清单",
+      "gIntro": "公益清单是组织的常态募集，不绑救灾事件与劝募许可。创建后到编辑页添加品项并上线。",
+      "gSite": "公益清单",
+      "gSiteStatusLabel": "清单状态"
     },
     "audit": {
       "link": "审核记录",

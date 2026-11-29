@@ -356,7 +356,10 @@
       "date": "Ngày: {date}",
       "counties": "Khu vực bị ảnh hưởng: {list}",
       "loadMore": "Tải thêm",
-      "viewSite": "Xem điểm"
+      "viewSite": "Xem điểm",
+      "orgLists": "Danh sách thiện nguyện",
+      "pausedList": "Danh sách này đang tạm ngừng nhận hàng, tạm thời không thể đăng ký.",
+      "closedList": "Danh sách này đã ngừng nhận hàng."
     },
     "support": {
       "kind": "DANH SÁCH ỦNG HỘ",

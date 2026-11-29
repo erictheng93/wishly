@@ -243,7 +243,7 @@ function dismissHint() { setPref('ws_hint_dismissed', '1'); lineHint.value = fal
         <div class="sx-cover"><img :src="coverSrc(data)" alt="" class="g-cover"></div>
         <div class="sx-main">
           <h1>{{ data.title }}</h1>
-          <p class="g-mute sx-meta">
+          <p v-if="data.event_date || (data.closes_at && data.status === 'active') || data.owner" class="g-mute sx-meta">
             <template v-if="data.event_date">{{ $t('guest.slug.date', { date: data.event_date }) }}</template><template v-if="data.closes_at && data.status === 'active'">{{ $t('guest.slug.endsAt', { time: new Date(data.closes_at).toLocaleString(intlLocale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Taipei' }) }) }}</template><template v-if="data.owner">{{ $t('guest.slug.createdBy', { name: data.owner.display_name }) }}</template>
           </p>
           <p v-if="data.org" class="g-mute">
@@ -265,7 +265,7 @@ function dismissHint() { setPref('ws_hint_dismissed', '1'); lineHint.value = fal
           </dl>
         </aside>
       </section>
-      <div v-if="siteOff && !closed" class="g-banner" role="status">{{ data.site_status === 'closed' ? $t('guest.relief.closedSite') : $t('guest.relief.paused') }}</div>
+      <div v-if="siteOff && !closed" class="g-banner" role="status">{{ $t(data.event ? (data.site_status === 'closed' ? 'guest.relief.closedSite' : 'guest.relief.paused') : (data.site_status === 'closed' ? 'guest.relief.closedList' : 'guest.relief.pausedList')) }}</div>
       <div v-if="masked" class="g-banner">{{ $t('guest.slug.maskedBanner') }}</div>
       <p v-else-if="data.surprise_locked" class="g-mute sx-note">{{ $t('guest.slug.surpriseHint') }}</p>
       <p v-if="!items.length" class="sx-empty g-mute">{{ $t('guest.slug.empty') }}</p>

@@ -179,6 +179,8 @@ mutate 的 CHECK 定位用正則 `\bCONSTRAINT\s+name\s+CHECK\s*\(`（`mutate.py
 | `org_sites.rs:110` | `claim_ttl_hours` 預設 48 | 不改，前端可以帶值 | — |
 | `relief_events.rs:101-115` | 建立事件只驗組織 verified | 同一句查詢加上「組織至少有一張 approved 許可」，否則 409 `PERMIT_REQUIRED`（§2.2 判斷） | 無許可組織可建事件頁 |
 
+建立公益清單須組織已通過認證（`verified`），否則 403 `ORG_NOT_VERIFIED`（第一期驗收時補上的檢查，救災據點本來就有）。
+
 `POST /wishlists` 對 `type=relief` 本來就回 422（`wishlists.rs:479-486`），不用改。
 
 ### 7.2 PATCH `/wishlists/{id}`（`wishlists.rs`）

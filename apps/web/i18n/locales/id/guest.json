@@ -356,7 +356,10 @@
       "date": "Tanggal: {date}",
       "counties": "Wilayah terdampak: {list}",
       "loadMore": "Muat lebih banyak",
-      "viewSite": "Lihat lokasi"
+      "viewSite": "Lihat lokasi",
+      "orgLists": "Daftar amal",
+      "pausedList": "Daftar ini menghentikan sementara penerimaan. Donasi belum tersedia.",
+      "closedList": "Daftar ini sudah berhenti menerima donasi."
     },
     "support": {
       "kind": "DAFTAR DUKUNGAN",

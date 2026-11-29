@@ -90,7 +90,9 @@
       "next": {
         "event": "Create a relief event",
         "site": "Create a site",
-        "live": "Put a site online"
+        "live": "Put a site online",
+        "list": "Create a charity list",
+        "liveList": "Publish the list"
       },
       "members": "Members & invites",
       "events": "Relief events",
@@ -131,7 +133,11 @@
       "profile": "Organization profile",
       "profileHint": "Verified organizations can update their logo, intro and contact details at any time without another review. Identity details such as name and tax ID cannot be changed here.",
       "profileSave": "Save profile",
-      "profileSaved": "Saved"
+      "profileSaved": "Saved",
+      "sitesAndLists": "Sites and charity lists",
+      "newList": "New charity list",
+      "kindList": "Charity list",
+      "noPermitRelief": "No valid fundraising permit: relief events and sites cannot be created. You can still create a charity list."
     },
     "members": {
       "title": "Members & invites",
@@ -273,7 +279,13 @@
       "permitResumeHint": "Switch to a valid permit to resume a paused site",
       "evEditTitle": "Edit relief event",
       "evSave": "Save",
-      "evSaving": "Saving…"
+      "evSaving": "Saving…",
+      "gNewTitle": "New charity list",
+      "gTitleLabel": "List name",
+      "gSubmit": "Create charity list",
+      "gIntro": "A charity list is your organization's ongoing need, not tied to a relief event or a fundraising permit. After creating it, add items on the edit page and publish.",
+      "gSite": "Charity list",
+      "gSiteStatusLabel": "List status"
     },
     "audit": {
       "link": "Audit log",
