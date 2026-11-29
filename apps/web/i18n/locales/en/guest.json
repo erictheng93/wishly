@@ -349,6 +349,7 @@
       "address": "Drop-off address",
       "contact": "Contact",
       "permit": "Fundraising permit: {no} ({from} – {to})",
+      "receivedQty": "Items received so far: {n}",
       "by": "Organization: ",
       "paused": "This site has paused intake. Pledging is unavailable for now.",
       "closedSite": "This site has stopped accepting donations.",

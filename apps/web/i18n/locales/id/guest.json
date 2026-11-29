@@ -349,6 +349,7 @@
       "address": "Alamat penerimaan",
       "contact": "Kontak",
       "permit": "Izin penggalangan dana: {no} ({from} – {to})",
+      "receivedQty": "Barang diterima sejauh ini: {n}",
       "by": "Organisasi: ",
       "paused": "Lokasi ini menghentikan sementara penerimaan. Donasi belum tersedia.",
       "closedSite": "Lokasi ini sudah berhenti menerima donasi.",

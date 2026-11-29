@@ -262,6 +262,38 @@ async fn org_public_page_only_verified(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../db/migrations")]
+async fn org_public_page_trust_info(pool: PgPool) {
+    let (u, o, _, _, s) = setup(&pool).await;
+    // 過期與未核准的許可不出現
+    permit(&pool, o, "pending", 30).await;
+    let old = permit(&pool, o, "approved", 30).await;
+    sqlx::query("UPDATE org_permits SET permit_no='OLD', valid_to=(now() AT TIME ZONE 'Asia/Taipei')::date-1 WHERE id=$1")
+        .bind(old).execute(&pool).await.unwrap();
+    relief_item(&pool, s.id, "high", 10, 0).await;
+    let item: Uuid = sqlx::query_scalar("SELECT id FROM wishlist_items WHERE wishlist_id=$1")
+        .bind(s.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for (qty, void) in [(5, false), (7, false), (100, true)] {
+        sqlx::query("INSERT INTO receipts(item_id,wishlist_id,qty,recorded_by,voided_at) VALUES($1,$2,$3,$4,CASE WHEN $5 THEN now() END)")
+            .bind(item).bind(s.id).bind(qty).bind(u.id).bind(void).execute(&pool).await.unwrap();
+    }
+    let slug: String = sqlx::query_scalar("SELECT slug::text FROM organizations WHERE id=$1")
+        .bind(o)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (st, v) = get(&pool, &format!("/public/orgs/{slug}")).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let permits = v["permits"].as_array().unwrap();
+    assert_eq!(permits.len(), 1, "{v}");
+    assert_eq!(permits[0]["permit_no"], "P-1");
+    assert!(permits[0].get("review_note").is_none() && permits[0].get("document_id").is_none());
+    assert_eq!(v["received_qty"], 12);
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
 async fn permit_expiry_pauses_sites_and_purges(pool: PgPool) {
     let cdn = common::cdn::init();
     let (u, o, p, e, s) = setup(&pool).await;

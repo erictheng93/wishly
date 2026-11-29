@@ -349,6 +349,7 @@
       "address": "Địa chỉ nhận hàng",
       "contact": "Liên hệ",
       "permit": "Giấy phép gây quỹ: {no} ({from} – {to})",
+      "receivedQty": "Số vật phẩm đã nhận: {n}",
       "by": "Tổ chức: ",
       "paused": "Điểm này đang tạm ngừng nhận hàng, tạm thời không thể đăng ký.",
       "closedSite": "Điểm này đã ngừng nhận hàng.",

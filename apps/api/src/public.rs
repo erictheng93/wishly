@@ -655,7 +655,14 @@ mod relief {
         }
         let (id, mut v): (Uuid, Value) = sqlx::query_as(
             "SELECT id, jsonb_build_object('slug', slug, 'display_name', display_name, 'intro', intro, 'website', website,
-                    'public_email', public_email, 'public_phone', public_phone, 'logo_key', logo_key)
+                    'public_email', public_email, 'public_phone', public_phone, 'logo_key', logo_key,
+                    -- 與據點頁同一組公開欄位；效期以台北日期比對，快取 s-maxage=10 且不帶 ETag，到期不必 purge
+                    'permits', COALESCE((SELECT jsonb_agg(jsonb_build_object('permit_no', p.permit_no, 'valid_from', p.valid_from, 'valid_to', p.valid_to) ORDER BY p.valid_to, p.id)
+                                           FROM org_permits p WHERE p.org_id = organizations.id AND p.status = 'approved'
+                                            AND (now() AT TIME ZONE 'Asia/Taipei')::date BETWEEN p.valid_from AND p.valid_to), '[]'::jsonb),
+                    -- 只回總數（D58）；作廢者排除，隨 s-maxage 自然更新，登記實收不 purge
+                    'received_qty', (SELECT COALESCE(SUM(r.qty), 0)::bigint FROM receipts r JOIN wishlists w ON w.id = r.wishlist_id
+                                      WHERE w.org_id = organizations.id AND w.type = 'relief' AND w.deleted_at IS NULL AND r.voided_at IS NULL))
                FROM organizations WHERE slug = $1::bpchar AND verification_status = 'verified'")
             .bind(&slug).fetch_optional(&st.pool).await?.ok_or(AppError::NotFound)?;
         let key = v["logo_key"].take();
