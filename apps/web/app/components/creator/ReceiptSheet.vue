@@ -49,9 +49,11 @@ async function doVoid() {
       <p class="rc-head"><strong>{{ item.title }}</strong><span class="c-mute">　{{ $t('org.relief.receiptTotal', { n: item.total ?? 0 }) }}</span></p>
       <ul class="c-mute rc-hist">
         <li v-for="e in item.entries ?? []" :key="e.id">
-          <span :class="{ 'rc-void': e.voided_at }">+{{ e.qty }} {{ e.note }} {{ $t('org.relief.receiptBy', { name: e.recorded_by_name, time: fmtTime(e.created_at) }) }}</span>
-          <span v-if="e.voided_at">　{{ $t('org.relief.receiptVoided', { reason: e.void_reason }) }}</span>
-          <button v-if="voidable && e.can_void" type="button" class="c-btn" @click="openVoid(e)">{{ $t('org.relief.receiptVoid') }}</button>
+          <div class="rc-txt">
+            <span :class="{ 'rc-void': e.voided_at }">+{{ e.qty }} {{ e.note }} {{ $t('org.relief.receiptBy', { name: e.recorded_by_name, time: fmtTime(e.created_at) }) }}</span>
+            <span v-if="e.voided_at">　{{ $t('org.relief.receiptVoided', { reason: e.void_reason }) }}</span>
+          </div>
+          <button v-if="voidable && e.can_void" type="button" class="c-btn small"@click="openVoid(e)">{{ $t('org.relief.receiptVoid') }}</button>
         </li>
       </ul>
       <label class="c-field"><span>{{ $t('org.relief.receiptQty') }}</span><input v-model="f.qty" name="qty" type="number" inputmode="numeric" min="1" required></label>
@@ -70,8 +72,9 @@ async function doVoid() {
 <style scoped>
 .rc-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid var(--ink-line)}
 .rc-hist{list-style:none;padding:0;margin:0 0 18px;font:500 12px/1.5 var(--mono)}
-.rc-hist li{padding:8px 0;border-bottom:1px dotted var(--line);overflow-wrap:anywhere}
+.rc-hist li{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px dotted var(--line);overflow-wrap:anywhere}
 .rc-hist li:last-child{border-bottom:0}
-.rc-hist .c-btn{margin-left:8px}
+.rc-txt{flex:1;min-width:0}
+.rc-hist .c-btn{flex:none}
 .rc-void{text-decoration:line-through}
 </style>
