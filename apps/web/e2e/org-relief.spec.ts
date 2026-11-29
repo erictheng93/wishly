@@ -10,7 +10,7 @@ test('救災：建立據點、加急缺品項、發布後公開頁可見', async
   const orgId = sql(`INSERT INTO organizations (slug, legal_name, display_name, org_type, tax_id, registration_no, authority, rep_name, contact_name, contact_phone_enc, public_email, verification_status, verified_at, created_by)
     VALUES (substr(md5(random()::text), 1, 10), '${orgName}', '${orgName}', 'association', lpad((floor(random()*1e8))::text, 8, '0'), 'R-1', '內政部', '王', '王', '\\x00', 'o@example.com', 'verified', now(), '${ownerId}') RETURNING id`).split('\n')[0]
   sql(`INSERT INTO org_members (org_id, user_id, role) VALUES ('${orgId}', '${ownerId}', 'owner')`)
-  sql(`INSERT INTO org_permits (org_id, permit_no, valid_from, valid_to, status) VALUES ('${orgId}', 'P-${uid()}', current_date - 1, current_date + 90, 'approved')`)
+  const permitId = sql(`INSERT INTO org_permits (org_id, permit_no, valid_from, valid_to, status) VALUES ('${orgId}', 'P-${uid()}', current_date - 1, current_date + 90, 'approved') RETURNING id`).split('\n')[0]!
   const evName = `E2E 地震 ${uid()}`
   sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), '${evName}', 'earthquake', ARRAY['花蓮縣'], current_date, '${orgId}')`)
 
@@ -21,10 +21,10 @@ test('救災：建立據點、加急缺品項、發布後公開頁可見', async
   await p.locator('select[name=county]').selectOption('花蓮縣')
   await p.locator('input[name=occurred_on]').fill(new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }))
   await expect(p.getByText(evName)).toBeVisible()
-  await p.getByRole('link', { name: '用這個事件建立據點' }).first().click()
+  await p.locator('article', { hasText: evName }).getByRole('link', { name: '用這個事件建立據點' }).click()
 
   const title = `E2E 據點 ${uid()}`
-  await p.locator('select[name=permit_id]').selectOption({ index: 1 })
+  await p.locator('select[name=permit_id]').selectOption(permitId)
   await p.locator('input[name=title]').fill(title)
   await p.locator('input[name=site_address]').fill('花蓮縣花蓮市中山路 1 號')
   await p.locator('input[name=recipient_name]').fill('王小明')
@@ -77,8 +77,9 @@ test('救災：從據點編輯頁登記一筆實收', async ({ browser }) => {
   const orgId = sql(`INSERT INTO organizations (slug, legal_name, display_name, org_type, tax_id, registration_no, authority, rep_name, contact_name, contact_phone_enc, public_email, verification_status, verified_at, created_by)
     VALUES (substr(md5(random()::text), 1, 10), '${orgName}', '${orgName}', 'association', lpad((floor(random()*1e8))::text, 8, '0'), 'R-1', '內政部', '王', '王', '\\x00', 'o@example.com', 'verified', now(), '${ownerId}') RETURNING id`).split('\n')[0]
   sql(`INSERT INTO org_members (org_id, user_id, role) VALUES ('${orgId}', '${ownerId}', 'owner')`)
-  sql(`INSERT INTO org_permits (org_id, permit_no, valid_from, valid_to, status) VALUES ('${orgId}', 'P-${uid()}', current_date - 1, current_date + 90, 'approved')`)
-  sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), 'E2E 地震 ${uid()}', 'earthquake', ARRAY['花蓮縣'], current_date, '${orgId}')`)
+  const permitId = sql(`INSERT INTO org_permits (org_id, permit_no, valid_from, valid_to, status) VALUES ('${orgId}', 'P-${uid()}', current_date - 1, current_date + 90, 'approved') RETURNING id`).split('\n')[0]!
+  const evName = `E2E 地震 ${uid()}`
+  sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), '${evName}', 'earthquake', ARRAY['花蓮縣'], current_date, '${orgId}')`)
   const ctx = await browser.newContext()
   await loginBrowser(ctx, owner)
   const p = await ctx.newPage()
@@ -86,8 +87,8 @@ test('救災：從據點編輯頁登記一筆實收', async ({ browser }) => {
     await p.goto(`/orgs/${orgId}/events/new`)
     await p.locator('select[name=county]').selectOption('花蓮縣')
     await p.locator('input[name=occurred_on]').fill(new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }))
-    await p.getByRole('link', { name: '用這個事件建立據點' }).first().click()
-    await p.locator('select[name=permit_id]').selectOption({ index: 1 })
+    await p.locator('article', { hasText: evName }).getByRole('link', { name: '用這個事件建立據點' }).click()
+    await p.locator('select[name=permit_id]').selectOption(permitId)
     await p.locator('input[name=title]').fill(`E2E 據點 ${uid()}`)
     await p.locator('input[name=site_address]').fill('花蓮縣花蓮市中山路 1 號')
     await p.locator('input[name=recipient_name]').fill('王小明')
@@ -183,5 +184,63 @@ test('救災：主控台據點彙總與許可到期倒數', async ({ browser }) 
     await p.setViewportSize({ width: 390, height: 844 })
     await p.waitForTimeout(800)
     await p.screenshot({ path: '.shots/org-console-390.png', fullPage: true })
+  } finally { await ctx.close() }
+})
+
+// 建立據點表單帶著別組織的事件進來（查重命中）：選項要等公開端點補齊才一次出現，避免使用者在補齊前改選、之後被清掉
+async function mkSiteOrg(tag: string) {
+  const u = await registerUser({ tag })
+  const userId = (await (await u.api.get('me')).json()).id as string
+  const org = sql(`INSERT INTO organizations (slug, legal_name, display_name, org_type, tax_id, registration_no, authority, rep_name, contact_name, contact_phone_enc, public_email, verification_status, verified_at, created_by)
+    VALUES (substr(md5(random()::text), 1, 10), 'E2E 組織 ${uid()}', 'E2E 組織 ${uid()}', 'association', lpad((floor(random()*1e8))::text, 8, '0'), 'R-1', '內政部', '王', '王', '\\x00', 'o@example.com', 'verified', now(), '${userId}') RETURNING id`).split('\n')[0]!
+  sql(`INSERT INTO org_members (org_id, user_id, role) VALUES ('${org}', '${userId}', 'owner')`)
+  const permitId = sql(`INSERT INTO org_permits (org_id, permit_no, valid_from, valid_to, status) VALUES ('${org}', 'P-${uid()}', current_date - 1, current_date + 90, 'approved') RETURNING id`).split('\n')[0]!
+  const ev = (status: string) => sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org, moderation_status) VALUES (substr(md5(random()::text), 1, 10), 'E2E 地震 ${uid()}', 'earthquake', ARRAY['花蓮縣'], current_date, '${org}', '${status}') RETURNING id, slug`).split('\n')[0]!.split('|')
+  return { u, org, permitId, ev }
+}
+async function fillSite(p: import('@playwright/test').Page) {
+  await p.locator('input[name=title]').fill(`E2E 據點 ${uid()}`)
+  await p.locator('input[name=site_address]').fill('花蓮縣花蓮市中山路 1 號')
+  await p.locator('input[name=recipient_name]').fill('王小明')
+  await p.locator('input[name=recipient_phone]').fill('0912345678')
+  await p.getByRole('button', { name: '建立據點' }).click()
+  await expect(p).toHaveURL(/\/lists\/[0-9a-f-]+\/edit$/)
+}
+const slowPublicEvent = (p: import('@playwright/test').Page) =>
+  p.route('**/public/relief-events/**', async (r) => { await new Promise(x => setTimeout(x, 2500)); await r.continue() })
+
+test('救災：帶別組織的事件進建立據點表單，補齊前沒有可選事件、補齊後預選該事件，也能改選自己的事件送出', async ({ browser }) => {
+  const a = await mkSiteOrg('xraca'), b = await mkSiteOrg('xracb')
+  const [own] = a.ev('ok'), [foreign, foreignSlug] = b.ev('ok')
+  const ctx = await browser.newContext()
+  await loginBrowser(ctx, a.u)
+  const p = await ctx.newPage()
+  try {
+    await slowPublicEvent(p)
+    await p.goto(`/orgs/${a.org}/sites/new?event=${foreign}&event_slug=${foreignSlug}`)
+    const sel = p.locator('select[name=event_id]')
+    await expect(sel).toBeVisible()
+    await expect(sel.locator('option:not([disabled])')).toHaveCount(0) // 公開端點還沒回來
+    await expect(sel).toHaveValue(foreign!) // 回來後預選帶進來的事件
+    await sel.selectOption(own!)
+    await p.locator('select[name=permit_id]').selectOption(a.permitId)
+    await fillSite(p)
+  } finally { await ctx.close() }
+})
+
+test('救災：帶進來的事件已下架，預選被清空，改選自己的事件仍能送出（不被補齊中的請求清掉）', async ({ browser }) => {
+  const a = await mkSiteOrg('xrach'), b = await mkSiteOrg('xracg')
+  const [own] = a.ev('ok'), [hidden, hiddenSlug] = b.ev('hidden')
+  const ctx = await browser.newContext()
+  await loginBrowser(ctx, a.u)
+  const p = await ctx.newPage()
+  try {
+    await slowPublicEvent(p)
+    await p.goto(`/orgs/${a.org}/sites/new?event=${hidden}&event_slug=${hiddenSlug}`)
+    const sel = p.locator('select[name=event_id]')
+    await sel.selectOption(own!) // 等選項出現就改選
+    await p.locator('select[name=permit_id]').selectOption(a.permitId)
+    await expect(sel).toHaveValue(own!)
+    await fillSite(p)
   } finally { await ctx.close() }
 })

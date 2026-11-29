@@ -116,13 +116,14 @@ test('主控台「接下來」與 QR 實收：據點建立後掃描預填、送�
 
   // 建事件 + 據點 + 品項 + 發布（同 org-relief.spec 的流程）
   const evName = `E2E 地震 ${uid()}`
-  sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), '${evName}', 'earthquake', ARRAY['花蓮縣'], current_date, '${orgId}')`)
+  const evId = sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), '${evName}', 'earthquake', ARRAY['花蓮縣'], current_date, '${orgId}') RETURNING id`).split('\n')[0]!
+  const permitId = sql(`SELECT id FROM org_permits WHERE org_id = '${orgId}'`).split('\n')[0]!
   await p.goto(`/orgs/${orgId}/events/new`)
   await p.locator('select[name=county]').selectOption('花蓮縣')
   await p.locator('input[name=occurred_on]').fill(new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }))
-  await p.getByRole('link', { name: '用這個事件建立據點' }).first().click()
-  await p.locator('select[name=event_id]').selectOption({ index: 1 })
-  await p.locator('select[name=permit_id]').selectOption({ index: 1 })
+  await p.locator('article', { hasText: evName }).getByRole('link', { name: '用這個事件建立據點' }).click()
+  await p.locator('select[name=event_id]').selectOption(evId)
+  await p.locator('select[name=permit_id]').selectOption(permitId)
   await p.locator('input[name=title]').fill(`E2E 據點 ${uid()}`)
   await p.locator('input[name=site_address]').fill('花蓮縣花蓮市中山路 1 號')
   await p.locator('input[name=recipient_name]').fill('王小明')
