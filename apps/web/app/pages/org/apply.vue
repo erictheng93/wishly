@@ -198,6 +198,10 @@ const withdraw = () => run(async () => { await api(`/orgs/${org.value.id}/withdr
       <h2 class="c-h2">{{ org.display_name }}</h2>
       <template v-if="status === 'pending'">
         <p>{{ $t('org.apply.pending') }}</p>
+        <section class="ap-prep" data-testid="org-prep">
+          <h3 class="c-h2">{{ $t('org.apply.prepTitle') }}</h3>
+          <ul><li v-for="n in 4" :key="n">{{ $t(`org.apply.prep${n}`) }}</li></ul>
+        </section>
         <button type="button" class="c-btn" :disabled="busy" @click="withdraw">{{ $t('org.apply.withdraw') }}</button>
       </template>
       <template v-else-if="status === 'verified'">
@@ -237,6 +241,9 @@ const withdraw = () => run(async () => { await api(`/orgs/${org.value.id}/withdr
 .is-pending .ap-st-tag i,.is-rejected .ap-st-tag i{background:var(--red)}
 .is-verified .ap-st-tag{color:var(--ok)}
 .is-verified .ap-st-tag i{background:var(--ok)}
+.ap-prep{margin:20px 0}
+.ap-prep h3{font-size:16px;margin-bottom:8px}
+.ap-prep ul{margin:0;padding-left:20px;line-height:1.7}
 .ap-state.is-pending::after{content:"";display:block;height:6px;margin-top:22px;background:var(--stripe)}
 .ap-stepof span.cur{color:var(--fg);font-weight:700}
 .ap-sec,.ap-s3,.ap-s4{padding:24px clamp(18px,3vw,32px) 12px;border-top:2px solid var(--ink-line)}
