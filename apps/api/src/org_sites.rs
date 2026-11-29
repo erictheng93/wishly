@@ -78,6 +78,9 @@ fn req(v: Option<String>, k: &str, min: usize, max: usize, multi: bool) -> R<Str
     Ok(s)
 }
 
+/// 每個組織未關閉、未刪除的據點數上限（GET /orgs/{id}/sites 不分頁，靠此限制回應大小）
+pub const MAX_OPEN_SITES: i64 = 200;
+
 async fn create(
     u: CurrentUser,
     State(st): State<AppState>,
@@ -119,6 +122,8 @@ async fn create(
         .permit_id
         .ok_or_else(|| AppError::invalid("/permit_id", "REQUIRED", "必填"))?;
 
+    // tx 外計數，429 不被 rollback
+    crate::ratelimit::check_pool(&st.pool, &format!("org-site:{}", u.id), 20, 3600).await?;
     for _ in 0..5 {
         let mut tx = st.pool.begin().await?;
         require_role(&mut *tx, org, u.id, "coordinator").await?;
@@ -141,13 +146,26 @@ async fn create(
             Some(_) => return Err(AppError::problem(409, "PERMIT_INVALID", "許可尚未核准")),
         }
         lock_event(&mut *tx, event).await?;
+        // 上限檢查併進 INSERT（不多一次往返）。已持有的鎖只有事件 FOR SHARE，並行建立互不互斥，
+        // 所以上限是軟性的：並行時可能多出幾筆，不為此升級鎖
         let r = sqlx::query_scalar::<_, Uuid>(
             "INSERT INTO wishlists (owner_id, type, visibility, status, slug, title, description, claim_ttl_hours, org_id, event_id, permit_id, site_address, site_status)
-             VALUES ($1,'relief','public','draft',$2,$3,$4,$5,$6,$7,$8,$9,'active') RETURNING id")
-            .bind(u.id).bind(new_slug()).bind(&title).bind(&description).bind(ttl as i32).bind(org).bind(event).bind(permit).bind(&site_address)
-            .fetch_one(&mut *tx).await;
+             SELECT $1,'relief','public','draft',$2,$3,$4,$5,$6,$7,$8,$9,'active'
+              WHERE (SELECT count(*) FROM wishlists WHERE org_id = $6 AND site_status <> 'closed' AND deleted_at IS NULL) < $10
+             RETURNING id")
+            .bind(u.id).bind(new_slug()).bind(&title).bind(&description).bind(ttl as i32).bind(org).bind(event).bind(permit).bind(&site_address).bind(MAX_OPEN_SITES)
+            .fetch_optional(&mut *tx).await;
         let id = match r {
-            Ok(id) => id,
+            Ok(Some(id)) => id,
+            Ok(None) => {
+                return Err(AppError::problem(
+                    409,
+                    "SITE_LIMIT",
+                    format!(
+                    "每個組織最多 {MAX_OPEN_SITES} 個未關閉的據點；關閉不再使用的據點後可再新增。"
+                ),
+                ))
+            }
             Err(sqlx::Error::Database(e)) if e.constraint() == Some("wishlists_slug_key") => {
                 continue
             }
