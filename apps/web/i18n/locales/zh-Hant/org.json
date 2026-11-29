@@ -285,6 +285,7 @@
       "permitLabel": "勸募許可",
       "permitExpiredOpt": "已到期",
       "permitResumeHint": "改選有效的許可後，已暫停的據點即可恢復營運",
+      "fundingNoRefundHint": "暫停或結束收件，不會自動退回眾籌品項已收到、尚未達標的贊助點數。贊助者可自行撤回；未達標的眾籌在截止後 7 天選擇期結束，也會自動退回。",
       "evEditTitle": "編輯救災事件",
       "evSave": "儲存",
       "evSaving": "儲存中…",

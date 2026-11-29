@@ -285,6 +285,7 @@
       "permitLabel": "Giấy phép quyên góp",
       "permitExpiredOpt": "hết hạn",
       "permitResumeHint": "Chọn giấy phép còn hiệu lực để mở lại điểm đang tạm dừng",
+      "fundingNoRefundHint": "Tạm dừng hoặc kết thúc nhận quà không tự động hoàn lại điểm đã góp cho các món gây quỹ chưa đạt mục tiêu. Người tặng có thể tự rút lại; nếu gây quỹ không đạt mục tiêu, điểm cũng được tự động hoàn lại sau khi hết 7 ngày lựa chọn kể từ hạn chót.",
       "evEditTitle": "Sửa sự kiện cứu trợ",
       "evSave": "Lưu",
       "evSaving": "Đang lưu…",

@@ -285,6 +285,7 @@
       "permitLabel": "Fundraising permit",
       "permitExpiredOpt": "expired",
       "permitResumeHint": "Switch to a valid permit to resume a paused site",
+      "fundingNoRefundHint": "Pausing or ending collection does not automatically return points already pledged to crowdfunding items that have not reached their target. Donors can withdraw them themselves; if a crowdfund misses its target, the points are also returned automatically once the 7-day choice period after the deadline ends.",
       "evEditTitle": "Edit relief event",
       "evSave": "Save",
       "evSaving": "Saving…",

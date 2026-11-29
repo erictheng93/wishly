@@ -265,6 +265,7 @@ const closed = computed(() => w.value && ['closed', 'archived'].includes(w.value
         </form>
         <label class="c-field"><span>{{ $t(general ? 'org.relief.gSiteStatusLabel' : 'org.relief.siteStatusLabel') }}</span>
           <select name="site_status" :value="w.site_status" @change="patchList({ site_status: ($event.target as HTMLSelectElement).value })"><option v-for="s in ['active', 'paused', 'closed']" :key="s" :value="s">{{ $t(`org.relief.siteStatus.${s}`) }}</option></select>
+          <small v-if="items.some(i => i.funding_mode === 'crowdfund')" class="c-mute">{{ $t('org.relief.fundingNoRefundHint') }}</small>
         </label>
       </section>
       <details v-if="!relief" ref="addrEl" class="c-card ed-side" :open="addrOpen" @toggle="addrOpen = ($event.target as HTMLDetailsElement).open">
