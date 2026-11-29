@@ -37,6 +37,18 @@ async function saveReceipt() {
     rcpt.value = null; await load()
   } catch (e: any) { rcptErr.value = errMsg(e); if (e.code !== 'NETWORK') rcptKey.value = crypto.randomUUID() } finally { rcptBusy.value = false }
 }
+// 匯出 CSV：直接用已載入的 data 在瀏覽器產生（與 Qr.vue 存圖同為 <a download>，原生殼未另行處理）
+const hasEntries = computed(() => !!data.value?.items?.some((i: any) => i.entries?.length))
+function exportCsv() {
+  const csv = receiptsCsv(data.value, {
+    header: [0, 1, 2, 3, 4, 5, 6].map(n => t(`org.relief.receiptsCsvH${n}`)),
+    active: t('org.relief.receiptsCsvActive'), voided: t('org.relief.receiptsCsvVoided'),
+  })
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+  const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' }).replace(/-/g, '')
+  Object.assign(document.createElement('a'), { href: url, download: `receipts-${data.value.site.slug || wid}-${day}.csv` }).click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 const voiding = ref<any>(null), voidReason = ref(''), voidBusy = ref(false), voidErr = ref('')
 function openVoid(e: any) { voiding.value = e; voidReason.value = ''; voidErr.value = '' }
 async function doVoid() {
@@ -58,6 +70,7 @@ async function doVoid() {
       <p class="c-mute rc-site"><CreatorStatusBadge v-if="data.site.site_status" :v="data.site.site_status" :label="$t(`org.relief.siteStatus.${data.site.site_status}`)" />　{{ data.site.site_address }}</p>
       <p v-if="data.site.org_status !== 'verified'" class="c-err c-errbox" role="alert">{{ $t('org.relief.receiptNotVerified') }}</p>
       <p v-if="!data.items.length" class="c-mute">{{ $t('org.relief.receiptsNone') }}</p>
+      <p class="rc-tools"><button type="button" class="c-btn" data-testid="export-csv" :disabled="!hasEntries" @click="exportCsv">{{ $t('org.relief.receiptsExport') }}</button></p>
       <ul class="c-list rc-list">
         <li v-for="i in data.items" :key="i.item_id" class="c-card">
           <strong>{{ i.title }}</strong>
@@ -93,6 +106,7 @@ async function doVoid() {
 </template>
 
 <style scoped>
+.rc-tools{margin:0 0 12px}
 .rc-void{text-decoration:line-through}
 .rc-hist{list-style:none;padding:0}
 .rc-hist .c-btn{margin-left:8px}
