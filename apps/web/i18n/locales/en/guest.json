@@ -356,7 +356,10 @@
       "date": "Date: {date}",
       "counties": "Affected areas: {list}",
       "loadMore": "Load more",
-      "viewSite": "View site"
+      "viewSite": "View site",
+      "orgLists": "Charity lists",
+      "pausedList": "This list has paused intake. Pledging is unavailable for now.",
+      "closedList": "This list has stopped accepting donations."
     },
     "support": {
       "kind": "SUPPORT LIST",

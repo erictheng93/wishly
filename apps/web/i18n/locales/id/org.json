@@ -90,7 +90,9 @@
       "next": {
         "event": "Buat peristiwa bantuan",
         "site": "Buat titik",
-        "live": "Aktifkan sebuah titik"
+        "live": "Aktifkan sebuah titik",
+        "list": "Buat daftar amal",
+        "liveList": "Terbitkan daftar"
       },
       "members": "Anggota & undangan",
       "events": "Peristiwa bantuan",
@@ -131,7 +133,12 @@
       "profile": "Profil organisasi",
       "profileHint": "Organisasi terverifikasi dapat memperbarui logo, profil singkat, dan kontak kapan saja tanpa peninjauan ulang. Data identitas seperti nama dan NPWP tidak dapat diubah di sini.",
       "profileSave": "Simpan profil",
-      "profileSaved": "Tersimpan"
+      "profileSaved": "Tersimpan",
+      "sitesAndLists": "Lokasi dan daftar amal",
+      "newList": "Buat daftar amal",
+      "kindList": "Daftar amal",
+      "noPermitRelief": "Tidak ada izin penggalangan yang berlaku: peristiwa dan lokasi bencana tidak bisa dibuat. Anda tetap bisa membuat daftar amal.",
+      "noSitesOrLists": "Belum ada lokasi atau daftar amal"
     },
     "members": {
       "title": "Anggota & undangan",
@@ -273,7 +280,13 @@
       "permitResumeHint": "Ganti ke izin yang berlaku agar lokasi yang dijeda bisa dilanjutkan",
       "evEditTitle": "Edit peristiwa bantuan",
       "evSave": "Simpan",
-      "evSaving": "Menyimpan…"
+      "evSaving": "Menyimpan…",
+      "gNewTitle": "Buat daftar amal",
+      "gTitleLabel": "Nama daftar",
+      "gSubmit": "Buat daftar amal",
+      "gIntro": "Daftar amal adalah kebutuhan rutin organisasi, tidak terkait peristiwa bencana maupun izin penggalangan. Setelah dibuat, tambahkan barang di halaman edit lalu terbitkan.",
+      "gSite": "Daftar amal",
+      "gSiteStatusLabel": "Status daftar"
     },
     "audit": {
       "link": "Log audit",

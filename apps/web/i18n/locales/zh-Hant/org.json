@@ -90,7 +90,9 @@
       "next": {
         "event": "建立救災事件",
         "site": "建立據點",
-        "live": "讓據點上線"
+        "live": "讓據點上線",
+        "list": "建立公益清單",
+        "liveList": "讓清單上線"
       },
       "members": "成員與邀請",
       "events": "救災事件",
@@ -131,7 +133,12 @@
       "profile": "組織資料",
       "profileHint": "已通過認證的組織可隨時更新 Logo、簡介與聯絡方式，不需重新審核；名稱、統編等身分資料不可在此修改。",
       "profileSave": "儲存組織資料",
-      "profileSaved": "已儲存"
+      "profileSaved": "已儲存",
+      "sitesAndLists": "據點與公益清單",
+      "newList": "新增公益清單",
+      "kindList": "公益清單",
+      "noPermitRelief": "目前沒有有效的勸募許可，無法建立救災事件與據點；仍可建立公益清單。",
+      "noSitesOrLists": "尚無據點或公益清單"
     },
     "members": {
       "title": "成員與邀請",
@@ -273,7 +280,13 @@
       "permitResumeHint": "改選有效的許可後，已暫停的據點即可恢復營運",
       "evEditTitle": "編輯救災事件",
       "evSave": "儲存",
-      "evSaving": "儲存中…"
+      "evSaving": "儲存中…",
+      "gNewTitle": "新增公益清單",
+      "gTitleLabel": "清單名稱",
+      "gSubmit": "建立公益清單",
+      "gIntro": "公益清單是組織的常態募集，不綁救災事件與勸募許可。建立後到編輯頁加入品項並上線。",
+      "gSite": "公益清單",
+      "gSiteStatusLabel": "清單狀態"
     },
     "audit": {
       "link": "稽核紀錄",

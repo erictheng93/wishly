@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { permitDaysLeft, editable, nextSteps, receiptPrefill, receiptQrUrl, permitStepError, stepOf, taxIdOk } from '../app/utils/org'
+import { permitDaysLeft, editable, nextSteps, staleSites, receiptPrefill, receiptQrUrl, permitStepError, stepOf, taxIdOk } from '../app/utils/org'
 
 const base = { legal_name: 'a', display_name: 'a', org_type: 'association', tax_id: '04595257', registration_no: 'x', authority: 'y',
   rep_name: 'r', contact_name: 'c', contact_phone: '0912', public_email: 'a@b.c' }
@@ -48,6 +48,29 @@ describe('申請第 3 步與接下來', () => {
   it('nextSteps：只有據點（掛在他組織事件下）也算已選定事件', () => {
     expect(nextSteps([], [{ status: 'draft', site_status: 'active' }])[0]!.done).toBe(true)
     expect(nextSteps([], [])[0]!.done).toBe(false)
+  })
+
+  it('nextSteps：沒有有效許可略過事件與據點，開關開啟才引導建立公益清單', () => {
+    const keys = (s: any[], charity: boolean) => nextSteps([], s, { hasPermit: false, charity }).map(x => `${x.key}:${x.done}`)
+    expect(keys([], true)).toEqual(['list:false', 'liveList:false'])
+    expect(keys([{ status: 'draft', site_status: 'active' }], true)).toEqual(['list:true', 'liveList:false'])
+    expect(keys([{ status: 'active', site_status: 'active' }], true)).toEqual(['list:true', 'liveList:true'])
+    expect(keys([], false)).toEqual([])
+    expect(nextSteps([], [], { hasPermit: true, charity: true }).map(x => x.key)).toEqual(['event', 'site', 'live'])
+  })
+
+  it('staleSites：只算綁著失效許可的據點，公益清單（permit_id 為 null）與已關閉者不算', () => {
+    const permits = [{ id: 'ok' }, { id: 'bad' }]
+    const usable = (p: { id?: string }) => p.id === 'ok'
+    const sites = [
+      { status: 'active', permit_id: 'ok' },
+      { status: 'active', permit_id: 'bad' },
+      { status: 'draft', permit_id: 'gone' },
+      { status: 'closed', permit_id: 'bad' },
+      { status: 'active', permit_id: null },
+      { status: 'active' },
+    ]
+    expect(staleSites(sites, permits, usable)).toEqual([sites[1], sites[2]])
   })
 
   const C = '0b8f6c2e-1a2b-4c3d-8e4f-5a6b7c8d9e0f', I = '1c9a7d3f-2b3c-4d4e-9f50-6b7c8d9e0f1a'

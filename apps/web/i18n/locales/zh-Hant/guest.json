@@ -356,7 +356,10 @@
       "date": "發生日期：{date}",
       "counties": "受災縣市：{list}",
       "loadMore": "載入更多",
-      "viewSite": "查看據點"
+      "viewSite": "查看據點",
+      "orgLists": "公益清單",
+      "pausedList": "此清單目前暫停收件，暫時無法認捐。",
+      "closedList": "此清單已結束收件，無法認捐。"
     },
     "support": {
       "kind": "支持清單",

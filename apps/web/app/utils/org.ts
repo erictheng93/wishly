@@ -33,14 +33,24 @@ export function permitStepError(o: OrgForm | null, permits: unknown[], pendingFi
   return hasReg && permits.length ? null : 'org.apply.docsRequired'
 }
 
-export type NextStep = { key: 'event' | 'site' | 'live', done: boolean }
-// 組織主控台「接下來」三步，全由該頁已載入的事件與據點推導；據點可掛在別的組織建立的事件下（自己的事件清單可為空），所以有據點也算已選定事件；上線＝據點 status 與 site_status 皆 active
-export function nextSteps(events: unknown[], sites: { status?: string, site_status?: string }[]): NextStep[] {
+export type NextStep = { key: 'event' | 'site' | 'live' | 'list' | 'liveList', done: boolean }
+// 組織主控台「接下來」，全由該頁已載入的事件與據點推導；據點可掛在別的組織建立的事件下（自己的事件清單可為空），所以有據點也算已選定事件；上線＝據點 status 與 site_status 皆 active
+// 沒有有效許可的組織不能開救災據點：略過事件與據點，開關開啟時改引導建立公益清單（hasPermit 預設 true，維持原三步）
+export function nextSteps(events: unknown[], sites: { status?: string, site_status?: string }[], opts: { hasPermit?: boolean, charity?: boolean } = {}): NextStep[] {
+  const live = sites.some(s => s.status === 'active' && s.site_status === 'active')
+  if (opts.hasPermit === false) {
+    return opts.charity ? [{ key: 'list', done: sites.length > 0 }, { key: 'liveList', done: live }] : []
+  }
   return [
     { key: 'event', done: events.length > 0 || sites.length > 0 },
     { key: 'site', done: sites.length > 0 },
-    { key: 'live', done: sites.some(s => s.status === 'active' && s.site_status === 'active') },
+    { key: 'live', done: live },
   ]
+}
+
+// 綁著失效許可的據點：未關閉、有 permit_id 且該許可已不可用；公益清單（permit_id 為 null）永遠不算
+export function staleSites<S extends { status?: string, permit_id?: string | null }, P extends { id: string }>(sites: S[], permits: P[], usable: (p: P) => boolean): S[] {
+  return sites.filter(s => s.status !== 'closed' && !!s.permit_id && !usable(permits.find(p => p.id === s.permit_id) ?? ({} as P)))
 }
 
 export const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i

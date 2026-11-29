@@ -5,6 +5,7 @@ const { t } = useI18n()
 useHead({ title: () => t('org.console.title') })
 const { api } = useApi()
 const id = useRoute().params.id as string
+const charityOn = await useCharityEnabled() // 公益清單 = 沒有事件與許可的組織清單
 const { orgs, current, adopt } = useOrgMode()
 const role = computed(() => orgs.value.find(o => o.id === id)?.role)
 const canEdit = computed(() => role.value === 'owner' || role.value === 'coordinator')
@@ -12,9 +13,10 @@ const org = ref<any>(null), sites = ref<any[]>([]), events = ref<any[]>([])
 // 撤銷 / 退件後新增會被後端以 ORG_NOT_VERIFIED 擋下：直接說明原因並隱藏新增入口
 const verified = computed(() => org.value?.verification_status === 'verified')
 // 「接下來」：只給有權新增的角色；「讓據點上線」連到第一個未上線據點的編輯頁，尚無據點時連到新增據點
-const steps = computed(() => nextSteps(events.value, sites.value))
+const steps = computed(() => nextSteps(events.value, sites.value, { hasPermit: hasValid.value, charity: charityOn.value }))
 const showNext = computed(() => canEdit.value && verified.value && steps.value.some(s => !s.done))
-const nextTo = (k: string) => k === 'event' ? `/orgs/${id}/events/new` : k === 'site' || !sites.value.length ? `/orgs/${id}/sites/new` : `/lists/${(sites.value.find(s => s.status !== 'active') ?? sites.value[0]).id}/edit`
+const newList = `/orgs/${id}/sites/new?general=1`
+const nextTo = (k: string) => k === 'event' ? `/orgs/${id}/events/new` : k === 'list' || (k === 'liveList' && !sites.value.length) ? newList : k === 'site' || !sites.value.length ? `/orgs/${id}/sites/new` : `/lists/${(sites.value.find(s => s.status !== 'active') ?? sites.value[0]).id}/edit`
 const loading = ref(true), err = ref(''), msg = ref(''), busy = ref(false)
 const permits = ref<any[]>([])
 const permit = reactive({ permit_no: '', valid_from: '', valid_to: '' })
@@ -25,7 +27,10 @@ const soon = (p: any) => (p.status === 'approved' && !expired(p) ? permitDaysLef
 const usable = (p: any) => p.status === 'approved' && p.valid_from <= today && !expired(p)
 const hasValid = computed(() => permits.value.some(usable))
 // 未關閉、但綁著失效許可的據點：可一鍵換成有效許可
-const stale = computed(() => sites.value.filter(s => s.status !== 'closed' && !usable(permits.value.find(p => p.id === s.permit_id) ?? {})))
+const stale = computed(() => staleSites(sites.value, permits.value, usable))
+// 沒有有效許可就不能開救災事件 / 據點（後端會擋）：隱藏入口並說明，公益清單不受影響
+const reliefOk = computed(() => hasValid.value)
+const hasGeneral = computed(() => sites.value.some(s => !s.event_id))
 // 已通過組織的 owner 可維護公開簡介與聯絡方式（不重審）；後端不支援清空欄位，只送有改且非空白的
 const PROFILE = ['website', 'intro', 'contact_name', 'contact_title', 'contact_phone', 'public_email', 'public_phone']
 const profile = reactive<Record<string, string>>({}), profileMsg = ref('')
@@ -102,7 +107,8 @@ async function applyPermit(pid: string) {
 
       <section class="c-card oh-sec">
         <h2 class="c-h2">{{ $t('org.console.events') }}<b class="oh-count" aria-hidden="true">{{ String(events.length).padStart(2, '0') }}</b></h2>
-        <NuxtLink v-if="canEdit && verified" :to="`/orgs/${id}/events/new`" class="c-btn primary">{{ $t('org.console.newEvent') }}</NuxtLink>
+        <NuxtLink v-if="canEdit && verified && reliefOk" :to="`/orgs/${id}/events/new`" class="c-btn primary">{{ $t('org.console.newEvent') }}</NuxtLink>
+        <p v-else-if="canEdit && verified" class="c-mute">{{ $t('org.console.noPermitRelief') }}</p>
         <p v-if="!events.length" class="c-mute">{{ $t('org.console.noEvents') }}</p>
         <ul class="c-list oh-list">
           <li v-for="e in events" :key="e.id">
@@ -118,13 +124,16 @@ async function applyPermit(pid: string) {
       </section>
 
       <section class="c-card oh-sec">
-        <h2 class="c-h2">{{ $t('org.console.sites') }}<b class="oh-count" aria-hidden="true">{{ String(sites.length).padStart(2, '0') }}</b></h2>
-        <NuxtLink v-if="canEdit && verified" :to="`/orgs/${id}/sites/new`" class="c-btn primary">{{ $t('org.console.newSite') }}</NuxtLink>
-        <p v-if="!sites.length" class="c-mute">{{ $t('org.console.noSites') }}</p>
+        <h2 class="c-h2">{{ $t(charityOn || hasGeneral ? 'org.console.sitesAndLists' : 'org.console.sites') }}<b class="oh-count" aria-hidden="true">{{ String(sites.length).padStart(2, '0') }}</b></h2>
+        <div v-if="canEdit && verified && (reliefOk || charityOn)" class="oh-btns">
+          <NuxtLink v-if="reliefOk" :to="`/orgs/${id}/sites/new`" class="c-btn primary">{{ $t('org.console.newSite') }}</NuxtLink>
+          <NuxtLink v-if="charityOn" :to="newList" :class="['c-btn', { primary: !reliefOk }]">{{ $t('org.console.newList') }}</NuxtLink>
+        </div>
+        <p v-if="!sites.length" class="c-mute">{{ $t(charityOn || hasGeneral ? 'org.console.noSitesOrLists' : 'org.console.noSites') }}</p>
         <ul class="c-list oh-list">
           <li v-for="s in sites" :key="s.id">
             <strong>{{ s.title }}</strong>
-            <CreatorStatusBadge v-if="s.site_status" :v="s.site_status" :label="$t(`org.relief.siteStatus.${s.site_status}`)" />
+            <span class="oh-tags"><span v-if="!s.event_id" class="c-badge oh-kind">{{ $t('org.console.kindList') }}</span><CreatorStatusBadge v-if="s.site_status" :v="s.site_status" :label="$t(`org.relief.siteStatus.${s.site_status}`)" /></span>
             <span class="c-mute">{{ s.site_address }}</span>
             <span v-if="!s.items_total" class="c-mute oh-stat"><NuxtLink v-if="canEdit" :to="`/lists/${s.id}/edit`">{{ $t('org.console.noItems') }}</NuxtLink><template v-else>{{ $t('org.console.noItems') }}</template></span>
             <span v-else class="c-mute oh-stat">{{ $t('org.console.siteStat', { open: s.items_open, recv: s.received_total }) }}</span>
@@ -227,13 +236,16 @@ async function applyPermit(pid: string) {
 .oh-list li>strong{font-size:16px;grid-column:1}
 .oh-list li>.c-mute{grid-column:1/-1;font:500 12px/1.5 var(--mono);letter-spacing:.03em}
 .oh-list li>.c-badge{grid-column:2;justify-self:start}
+.oh-tags{grid-column:2;justify-self:start;display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.oh-btns{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}
+.oh-btns .c-btn{margin-top:0}
 .oh-list li>.oh-why{color:var(--red-text)}
 .oh-acts{grid-column:1/-1;display:flex;flex-wrap:wrap;margin-top:2px}
 .oh-acts a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px 0 0;margin-right:12px;border-right:1px solid var(--line);font-size:14px;font-weight:700;text-decoration:underline;text-decoration-color:var(--red);text-underline-offset:4px}
 .oh-acts a:last-child{border-right:0}
 @media (min-width:768px){
   .oh-list li{grid-template-columns:auto auto 1fr}
-  .oh-list li>.c-badge{grid-column:2}
+  .oh-list li>.c-badge,.oh-tags{grid-column:2}
   .oh-acts{grid-column:3;grid-row:1/3;justify-self:end;margin:0}
   .oh-list li>.c-mute{grid-column:1/3}
 }

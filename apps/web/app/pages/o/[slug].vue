@@ -38,6 +38,8 @@ useSeoMeta({
           <p v-if="org.received_qty > 0" class="g-mute x-trust">{{ $t('guest.relief.receivedQty', { n: org.received_qty.toLocaleString(intlLocale()) }) }}</p>
         </div>
       </header>
+      <!-- 只有公益清單、沒有據點的組織：不顯示空的據點區塊 -->
+      <template v-if="org.sites.length || !org.lists?.length">
       <h2 class="x-h2">{{ $t('guest.relief.orgSites') }}</h2>
       <div v-if="!org.sites.length" class="g-center g-mute">{{ $t('guest.relief.noSites') }}</div>
       <div v-else class="g-grid">
@@ -47,6 +49,16 @@ useSeoMeta({
           <p class="g-mute"><a :href="mapsUrl(s.site_address)" target="_blank" rel="noopener">{{ s.site_address }}</a></p>
         </article>
       </div>
+      </template>
+      <template v-if="org.lists?.length">
+        <h2 class="x-h2">{{ $t('guest.relief.orgLists') }}</h2>
+        <div class="g-grid">
+          <article v-for="l in org.lists" :key="l.slug" class="g-card">
+            <NuxtLink :to="localizedPath(`/s/${l.slug}`, $i18n.locale)" class="x-title">{{ l.title }}</NuxtLink>
+            <p class="g-mute"><a :href="mapsUrl(l.site_address)" target="_blank" rel="noopener">{{ l.site_address }}</a></p>
+          </article>
+        </div>
+      </template>
       <div class="g-foot"><button class="g-link" @click="reporting = true">{{ $t('guest.report.orgTitle') }}</button></div>
       <GuestReportSheet v-if="reporting" :slug="slug" kind="org" @close="reporting = false" @sent="reporting = false; toast = $t('guest.report.sent')" />
     </template>
