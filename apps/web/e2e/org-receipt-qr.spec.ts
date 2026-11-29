@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loginBrowser, memberClaim, registerUser, sql, uid, type User } from './helpers'
+import { loginBrowser, memberClaim, randomPastDate, registerUser, sql, uid, type User } from './helpers'
 
 // 組織入口、「接下來」引導、申請第 3 步把關，與「捐助者 QR → 志工掃描預填實收」
 const SHOTS = resolve(dirname(fileURLToPath(import.meta.url)), '../.shots')
@@ -116,11 +116,12 @@ test('主控台「接下來」與 QR 實收：據點建立後掃描預填、送�
 
   // 建事件 + 據點 + 品項 + 發布（同 org-relief.spec 的流程）
   const evName = `E2E 地震 ${uid()}`
-  const evId = sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), '${evName}', 'earthquake', ARRAY['花蓮縣'], current_date, '${orgId}') RETURNING id`).split('\n')[0]!
+  const day = randomPastDate()
+  const evId = sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), '${evName}', 'earthquake', ARRAY['花蓮縣'], '${day}', '${orgId}') RETURNING id`).split('\n')[0]!
   const permitId = sql(`SELECT id FROM org_permits WHERE org_id = '${orgId}'`).split('\n')[0]!
   await p.goto(`/orgs/${orgId}/events/new`)
   await p.locator('select[name=county]').selectOption('花蓮縣')
-  await p.locator('input[name=occurred_on]').fill(new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }))
+  await p.locator('input[name=occurred_on]').fill(day)
   await p.locator('article', { hasText: evName }).getByRole('link', { name: '用這個事件建立據點' }).click()
   await p.locator('select[name=event_id]').selectOption(evId)
   await p.locator('select[name=permit_id]').selectOption(permitId)

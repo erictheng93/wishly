@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { loginBrowser, memberClaim, registerUser, sql, uid } from './helpers'
+import { loginBrowser, memberClaim, randomPastDate, registerUser, sql, uid } from './helpers'
 
 // 已審核組織 + 有效許可 + 既有事件 → 查重命中選既有事件 → 建據點 → 加 critical 品項 → 發布 → 公開頁可見
 // （後端救災 API 合併後才跑得過）
@@ -12,14 +12,15 @@ test('救災：建立據點、加急缺品項、發布後公開頁可見', async
   sql(`INSERT INTO org_members (org_id, user_id, role) VALUES ('${orgId}', '${ownerId}', 'owner')`)
   const permitId = sql(`INSERT INTO org_permits (org_id, permit_no, valid_from, valid_to, status) VALUES ('${orgId}', 'P-${uid()}', current_date - 1, current_date + 90, 'approved') RETURNING id`).split('\n')[0]!
   const evName = `E2E 地震 ${uid()}`
-  sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), '${evName}', 'earthquake', ARRAY['花蓮縣'], current_date, '${orgId}')`)
+  const day = randomPastDate()
+  sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), '${evName}', 'earthquake', ARRAY['花蓮縣'], '${day}', '${orgId}')`)
 
   const ctx = await browser.newContext()
   await loginBrowser(ctx, owner)
   const p = await ctx.newPage()
   await p.goto(`/orgs/${orgId}/events/new`)
   await p.locator('select[name=county]').selectOption('花蓮縣')
-  await p.locator('input[name=occurred_on]').fill(new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }))
+  await p.locator('input[name=occurred_on]').fill(day)
   await expect(p.getByText(evName)).toBeVisible()
   await p.locator('article', { hasText: evName }).getByRole('link', { name: '用這個事件建立據點' }).click()
 
@@ -79,14 +80,15 @@ test('救災：從據點編輯頁登記一筆實收', async ({ browser }) => {
   sql(`INSERT INTO org_members (org_id, user_id, role) VALUES ('${orgId}', '${ownerId}', 'owner')`)
   const permitId = sql(`INSERT INTO org_permits (org_id, permit_no, valid_from, valid_to, status) VALUES ('${orgId}', 'P-${uid()}', current_date - 1, current_date + 90, 'approved') RETURNING id`).split('\n')[0]!
   const evName = `E2E 地震 ${uid()}`
-  sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), '${evName}', 'earthquake', ARRAY['花蓮縣'], current_date, '${orgId}')`)
+  const day = randomPastDate()
+  sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), '${evName}', 'earthquake', ARRAY['花蓮縣'], '${day}', '${orgId}')`)
   const ctx = await browser.newContext()
   await loginBrowser(ctx, owner)
   const p = await ctx.newPage()
   try {
     await p.goto(`/orgs/${orgId}/events/new`)
     await p.locator('select[name=county]').selectOption('花蓮縣')
-    await p.locator('input[name=occurred_on]').fill(new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }))
+    await p.locator('input[name=occurred_on]').fill(day)
     await p.locator('article', { hasText: evName }).getByRole('link', { name: '用這個事件建立據點' }).click()
     await p.locator('select[name=permit_id]').selectOption(permitId)
     await p.locator('input[name=title]').fill(`E2E 據點 ${uid()}`)
@@ -125,13 +127,14 @@ test('救災：用別的組織建立的事件建立據點', async ({ browser }) 
     const org = sql(`INSERT INTO organizations (slug, legal_name, display_name, org_type, tax_id, registration_no, authority, rep_name, contact_name, contact_phone_enc, public_email, verification_status, verified_at, created_by)
       VALUES (substr(md5(random()::text), 1, 10), '${name}', '${name}', 'association', lpad((floor(random()*1e8))::text, 8, '0'), 'R-1', '內政部', '王', '王', '\\x00', 'o@example.com', 'verified', now(), '${userId}') RETURNING id`).split('\n')[0]
     sql(`INSERT INTO org_members (org_id, user_id, role) VALUES ('${org}', '${userId}', 'owner')`)
-    sql(`INSERT INTO org_permits (org_id, permit_no, valid_from, valid_to, status) VALUES ('${org}', 'P-${uid()}', current_date - 1, current_date + 90, 'approved')`)
-    return { u, org }
+    const permitId = sql(`INSERT INTO org_permits (org_id, permit_no, valid_from, valid_to, status) VALUES ('${org}', 'P-${uid()}', current_date - 1, current_date + 90, 'approved') RETURNING id`).split('\n')[0]!
+    return { u, org, permitId }
   }
   const a = await mkOrg('xeva')
   const b = await mkOrg('xevb')
   const evName = `E2E 他組織颱風 ${uid()}`
-  const evId = sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), '${evName}', 'typhoon', ARRAY['澎湖縣'], current_date, '${b.org}') RETURNING id`).split('\n')[0]
+  const day = randomPastDate()
+  const evId = sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), '${evName}', 'typhoon', ARRAY['澎湖縣'], '${day}', '${b.org}') RETURNING id`).split('\n')[0]
 
   const ctx = await browser.newContext()
   await loginBrowser(ctx, a.u)
@@ -139,12 +142,12 @@ test('救災：用別的組織建立的事件建立據點', async ({ browser }) 
   try {
     await p.goto(`/orgs/${a.org}/events/new`)
     await p.locator('select[name=county]').selectOption('澎湖縣')
-    await p.locator('input[name=occurred_on]').fill(new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }))
+    await p.locator('input[name=occurred_on]').fill(day)
     const card = p.locator('article', { hasText: evName })
     await expect(card).toBeVisible()
     await card.getByRole('link', { name: '用這個事件建立據點' }).click()
     await expect(p.locator('select[name=event_id]')).toHaveValue(evId)
-    await p.locator('select[name=permit_id]').selectOption({ index: 1 })
+    await p.locator('select[name=permit_id]').selectOption(a.permitId)
     await p.locator('input[name=title]').fill(`E2E 據點 ${uid()}`)
     await p.locator('input[name=site_address]').fill('澎湖縣馬公市中正路 1 號')
     await p.locator('input[name=recipient_name]').fill('王小明')
