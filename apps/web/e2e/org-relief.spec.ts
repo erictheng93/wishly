@@ -106,3 +106,36 @@ test('救災：用別的組織建立的事件建立據點', async ({ browser }) 
     await expect(p).toHaveURL(/\/lists\/[0-9a-f-]+\/edit$/)
   } finally { await ctx.close() }
 })
+
+// 主控台：據點列顯示「尚缺 N 項・已實收 M」、無品項據點導向編輯頁；10 天後到期的許可顯示倒數
+test('救災：主控台據點彙總與許可到期倒數', async ({ browser }) => {
+  const u = await registerUser({ tag: 'xovw' })
+  const userId = (await (await u.api.get('me')).json()).id as string
+  const name = `E2E 總覽組織 ${uid()}`
+  const org = sql(`INSERT INTO organizations (slug, legal_name, display_name, org_type, tax_id, registration_no, authority, rep_name, contact_name, contact_phone_enc, public_email, verification_status, verified_at, created_by)
+    VALUES (substr(md5(random()::text), 1, 10), '${name}', '${name}', 'association', lpad((floor(random()*1e8))::text, 8, '0'), 'R-1', '內政部', '王', '王', '\\x00', 'o@example.com', 'verified', now(), '${userId}') RETURNING id`).split('\n')[0]
+  sql(`INSERT INTO org_members (org_id, user_id, role) VALUES ('${org}', '${userId}', 'owner')`)
+  const permit = sql(`INSERT INTO org_permits (org_id, permit_no, valid_from, valid_to, status) VALUES ('${org}', 'P-${uid()}', current_date - 1, current_date + 10, 'approved') RETURNING id`).split('\n')[0]
+  const ev = sql(`INSERT INTO relief_events (slug, name, hazard_type, counties, occurred_on, created_by_org) VALUES (substr(md5(random()::text), 1, 10), 'E2E 總覽事件', 'typhoon', ARRAY['花蓮縣'], current_date, '${org}') RETURNING id`).split('\n')[0]
+  const site = (title: string) => sql(`INSERT INTO wishlists (owner_id, type, status, slug, title, visibility, org_id, event_id, permit_id, site_address, site_status)
+    VALUES ('${userId}', 'relief', 'active', substr(md5(random()::text), 1, 10), '${title}', 'public', '${org}', '${ev}', '${permit}', '花蓮縣光復鄉中山路一號', 'active') RETURNING id`).split('\n')[0]
+  const full = site('E2E 有缺口據點'); site('E2E 空據點')
+  const item = (q: number) => sql(`INSERT INTO wishlist_items (wishlist_id, title, qty_needed, qty_claimed, category, urgency) VALUES ('${full}', '礦泉水', 10, ${q}, 'water', 'high') RETURNING id`).split('\n')[0]
+  const a = item(10); item(3)
+  sql(`INSERT INTO receipts (item_id, wishlist_id, qty, recorded_by) VALUES ('${a}', '${full}', 4, '${userId}')`)
+
+  const ctx = await browser.newContext()
+  await loginBrowser(ctx, u)
+  const p = await ctx.newPage()
+  try {
+    await p.goto(`/orgs/${org}`)
+    await expect(p.getByText('尚缺 1 項・已實收 4')).toBeVisible()
+    await expect(p.getByRole('link', { name: '尚未加入品項' })).toBeVisible()
+    await expect(p.getByText('10 天後到期')).toBeVisible()
+    await p.waitForTimeout(800) // 等進場動畫結束再截圖
+    await p.screenshot({ path: '.shots/org-console-1280.png', fullPage: true })
+    await p.setViewportSize({ width: 390, height: 844 })
+    await p.waitForTimeout(800)
+    await p.screenshot({ path: '.shots/org-console-390.png', fullPage: true })
+  } finally { await ctx.close() }
+})

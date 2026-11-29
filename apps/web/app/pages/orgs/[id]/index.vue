@@ -21,6 +21,7 @@ const permit = reactive({ permit_no: '', valid_from: '', valid_to: '' })
 const permitFile = ref<File | null>(null)
 const today = taipeiToday()
 const expired = (p: any) => p.valid_to < today
+const soon = (p: any) => (p.status === 'approved' && !expired(p) ? permitDaysLeft(p.valid_to, today) : null)
 const usable = (p: any) => p.status === 'approved' && p.valid_from <= today && !expired(p)
 const hasValid = computed(() => permits.value.some(usable))
 // 未關閉、但綁著失效許可的據點：可一鍵換成有效許可
@@ -125,6 +126,8 @@ async function applyPermit(pid: string) {
             <strong>{{ s.title }}</strong>
             <CreatorStatusBadge v-if="s.site_status" :v="s.site_status" :label="$t(`org.relief.siteStatus.${s.site_status}`)" />
             <span class="c-mute">{{ s.site_address }}</span>
+            <span v-if="!s.items_total" class="c-mute oh-stat"><NuxtLink v-if="canEdit" :to="`/lists/${s.id}/edit`">{{ $t('org.console.noItems') }}</NuxtLink><template v-else>{{ $t('org.console.noItems') }}</template></span>
+            <span v-else class="c-mute oh-stat">{{ $t('org.console.siteStat', { open: s.items_open, recv: s.received_total }) }}</span>
             <span v-if="s.paused_reason" class="c-mute oh-why">{{ $t(`org.console.pausedReason.${s.paused_reason}`) }}</span>
             <span class="oh-acts">
               <NuxtLink v-if="canEdit" :to="`/lists/${s.id}/edit`">{{ $t('org.console.edit') }}</NuxtLink>
@@ -141,7 +144,7 @@ async function applyPermit(pid: string) {
         <ul class="c-list oh-list">
           <li v-for="p in permits" :key="p.id">
             <strong>{{ p.permit_no }}</strong>
-            <span><span :class="['c-badge', p.status]">{{ $t(`org.console.permitSt.${p.status}`) }}</span> <span v-if="p.status === 'approved' && expired(p)" class="c-badge">{{ $t('org.console.permitExpired') }}</span></span>
+            <span><span :class="['c-badge', p.status]">{{ $t(`org.console.permitSt.${p.status}`) }}</span> <span v-if="p.status === 'approved' && expired(p)" class="c-badge">{{ $t('org.console.permitExpired') }}</span> <span v-if="soon(p) !== null" class="c-badge">{{ soon(p) === 0 ? $t('org.console.permitToday') : $t('org.console.permitDaysLeft', { n: soon(p) }, soon(p)!) }}</span></span>
             <span class="c-mute">{{ p.valid_from }} ~ {{ p.valid_to }}</span>
             <span v-if="p.review_note" class="c-mute">{{ $t('org.console.permitNote', { note: p.review_note }) }}</span>
             <button v-if="canEdit && usable(p) && stale.length" type="button" class="c-btn oh-apply" :disabled="busy" @click="applyPermit(p.id)">{{ $t('org.console.permitApply', { n: stale.length }) }}</button>
@@ -196,6 +199,8 @@ async function applyPermit(pid: string) {
 @media (min-width:900px){.oh-prof{grid-template-columns:repeat(2,minmax(0,1fr))}.oh-prof>.oh-wide,.oh-prof>.c-btn{grid-column:1/-1}}
 .oh-list .c-badge.approved{color:var(--ok);border-color:currentColor}
 .oh-list .c-badge.pending{color:var(--red-text);border-color:currentColor}
+.oh-stat{font-family:var(--mono)}
+.oh-stat a{padding:0;min-height:0}
 .oe-load{padding:28px 0;font:600 12px var(--mono);letter-spacing:.14em}
 
 .oh-list li>.oh-apply{grid-column:1/-1;justify-self:start}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { editable, nextSteps, receiptPrefill, receiptQrUrl, permitStepError, stepOf, taxIdOk } from '../app/utils/org'
+import { permitDaysLeft, editable, nextSteps, receiptPrefill, receiptQrUrl, permitStepError, stepOf, taxIdOk } from '../app/utils/org'
 
 const base = { legal_name: 'a', display_name: 'a', org_type: 'association', tax_id: '04595257', registration_no: 'x', authority: 'y',
   rep_name: 'r', contact_name: 'c', contact_phone: '0912', public_email: 'a@b.c' }
@@ -63,5 +63,15 @@ describe('申請第 3 步與接下來', () => {
     expect(receiptPrefill({ claim: C, item: I, qty: '0' })).toBe('invalid')
     expect(receiptPrefill({ claim: C, item: I })).toBe('invalid')
     expect(receiptPrefill({ claim: [C], item: I, qty: '1' })).toBe('invalid')
+  })
+})
+
+describe('permitDaysLeft', () => {
+  it('當天 0、跨月、第 30 天顯示、第 31 天與已過期不顯示', () => {
+    expect(permitDaysLeft('2026-11-29', '2026-11-29')).toBe(0)
+    expect(permitDaysLeft('2026-12-03', '2026-11-29')).toBe(4)
+    expect(permitDaysLeft('2026-12-29', '2026-11-29')).toBe(30)
+    expect(permitDaysLeft('2026-12-30', '2026-11-29')).toBeNull()
+    expect(permitDaysLeft('2026-11-28', '2026-11-29')).toBeNull()
   })
 })

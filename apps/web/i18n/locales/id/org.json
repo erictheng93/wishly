@@ -103,6 +103,10 @@
       "permits": "Izin penggalangan",
       "permitsNone": "Tidak ada izin yang disetujui dan masih berlaku: lokasi tidak bisa dibuat atau dilanjutkan",
       "permitExpired": "Kedaluwarsa",
+      "permitToday": "Kedaluwarsa hari ini",
+      "permitDaysLeft": "Kedaluwarsa dalam {n} hari",
+      "noItems": "Belum ada barang",
+      "siteStat": "Masih kurang {open} barang・diterima {recv}",
       "permitSaved": "Terkirim. Setelah disetujui bisa dipakai untuk lokasi",
       "permitSt": {
         "pending": "Ditinjau",
