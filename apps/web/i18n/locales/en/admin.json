@@ -585,6 +585,8 @@
       "view": "View",
       "close": "Collapse",
       "submittedAt": "Submitted",
+      "waited": "Waiting {n} working day(s)",
+      "overdue": "Overdue: {n} working day(s)",
       "detailLoading": "Loading details…",
       "status": {
         "pending_permits": "Pending permits",

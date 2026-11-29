@@ -14,11 +14,21 @@ test('後台：審核組織申請（核准許可後核准組織）', async ({ br
   const permitNo = `P-${uid()}`
   sql(`INSERT INTO org_permits (org_id, permit_no, valid_from, valid_to) VALUES ('${orgId}', '${permitNo}', current_date - 1, current_date + 90)`)
 
+  // 審核中：等待頁顯示「通過後會用到的資料」準備清單
+  const pctx = await browser.newContext()
+  await loginBrowser(pctx, owner)
+  const pp = await pctx.newPage()
+  await pp.goto('/org/apply')
+  await expect(pp.getByTestId('org-prep')).toBeVisible()
+  await expect(pp.getByTestId('org-prep').getByRole('listitem')).toHaveCount(4)
+  await pctx.close()
+
   const ctx = await browser.newContext()
   await loginBrowser(ctx, staff)
   const p = await ctx.newPage()
   await p.goto('/admin/orgs')
   const card = p.locator(`article[data-org="${orgId}"]`)
+  await expect(card.getByText(/已等 \d+ 個工作天/)).toBeVisible()
   await card.getByRole('button', { name: '檢視' }).click()
 
   // 許可未核准前核准組織會被後端擋下（需至少一張已核准許可），所以先核准許可
@@ -35,5 +45,6 @@ test('後台：審核組織申請（核准許可後核准組織）', async ({ br
   const op = await octx.newPage()
   await op.goto('/org/apply')
   await expect(op.getByText('已通過審核')).toBeVisible()
+  await expect(op.getByTestId('org-prep')).toHaveCount(0)
   await ctx.close(); await octx.close()
 })
