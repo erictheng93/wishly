@@ -440,6 +440,15 @@ async fn update_user(
     if new_blocked || staff != new_staff {
         revoke_sessions(&mut tx, id).await?;
     }
+    // 新停權：他是有效 owner 的組織若因此沒有有效 owner，最早加入的有效 coordinator 升為 owner（不降回、不動他自己的成員資格）。
+    // 鎖序 users（上面 FOR UPDATE）→ organizations（依 id）→ org_members，與 account::delete_me 一致。
+    if new_blocked && !blocked {
+        let orgs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM organizations WHERE id IN (SELECT org_id FROM org_members WHERE user_id = $1 AND role = 'owner' AND disabled_at IS NULL) ORDER BY id FOR UPDATE")
+            .bind(id).fetch_all(&mut *tx).await?;
+        for (org, promoted) in crate::org_members::promote_coordinators(&mut *tx, &orgs).await? {
+            audit(&mut *tx, sid, "org.member.update", "org_member", Some(promoted), json!({"org_id": org, "role": ["coordinator", "owner"], "reason": "owner_suspended"})).await?;
+        }
+    }
     // 新停權：該使用者的待處理檢舉視為已處置。鎖序 users → content_reports；
     // 與 reports::moderate 對稱（wishlists → content_reports），status = 'open' 不可省以免覆寫已駁回的檢舉
     if new_blocked && !blocked {
@@ -449,7 +458,7 @@ async fn update_user(
     }
     // 新停權：該使用者公開清單的邊緣副本要清掉（內容已改回 404）
     let purge: Vec<String> = if new_blocked && !blocked {
-        sqlx::query_scalar("SELECT slug::text FROM wishlists WHERE owner_id=$1 AND deleted_at IS NULL AND visibility='public'")
+        sqlx::query_scalar("SELECT slug::text FROM wishlists WHERE owner_id=$1 AND org_id IS NULL AND deleted_at IS NULL AND visibility='public'")
             .bind(id).fetch_all(&mut *tx).await?
     } else {
         vec![]

@@ -55,6 +55,24 @@ async fn lock_org(tx: &mut crate::points::Tx<'_>, id: Uuid) -> R<()> {
     Ok(())
 }
 
+/// 沒有有效 owner（未停用、帳號未停權未刪除）的組織，把最早加入的有效 coordinator 升為 owner；回傳 (org_id, user_id)。
+/// 呼叫者須已持有這些組織列的 FOR UPDATE（刪帳號、後台停權共用）。
+pub async fn promote_coordinators<'e, E: sqlx::PgExecutor<'e>>(
+    ex: E,
+    org_ids: &[Uuid],
+) -> Result<Vec<(Uuid, Uuid)>, sqlx::Error> {
+    sqlx::query_as(
+        "UPDATE org_members SET role = 'owner' WHERE (org_id, user_id) IN (
+           SELECT DISTINCT ON (m.org_id) m.org_id, m.user_id FROM org_members m
+             JOIN users mu ON mu.id = m.user_id AND mu.deleted_at IS NULL AND mu.blocked_at IS NULL
+            WHERE m.org_id = ANY($1) AND m.disabled_at IS NULL AND m.role = 'coordinator'
+              AND NOT EXISTS (SELECT 1 FROM org_members o JOIN users ou ON ou.id = o.user_id AND ou.deleted_at IS NULL AND ou.blocked_at IS NULL
+                               WHERE o.org_id = m.org_id AND o.disabled_at IS NULL AND o.role = 'owner')
+            ORDER BY m.org_id, m.created_at, m.user_id)
+         RETURNING org_id, user_id")
+        .bind(org_ids).fetch_all(ex).await
+}
+
 macro_rules! member_sql {
     ($tail:literal) => {
         concat!("SELECT jsonb_build_object('user_id', m.user_id, 'display_name', u.display_name, 'role', m.role::text,
@@ -107,7 +125,8 @@ async fn update_member(
     let mut tx = crate::begin_contended(&st.pool).await?;
     lock_org(&mut tx, id).await?;
     let owners: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT user_id FROM org_members WHERE org_id=$1 AND role='owner' AND disabled_at IS NULL",
+        "SELECT m.user_id FROM org_members m JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL AND u.blocked_at IS NULL
+          WHERE m.org_id=$1 AND m.role='owner' AND m.disabled_at IS NULL",
     )
     .bind(id)
     .fetch_all(&mut *tx)
@@ -119,7 +138,8 @@ async fn update_member(
     // 目標原本是有效 owner、之後不再是，且他是最後一位 → 擋
     let was_owner = role == "owner" && !disabled;
     let stays_owner = new_role == "owner" && !new_disabled;
-    if was_owner && !stays_owner && owners.len() <= 1 {
+    // 其他有效 owner（已停權者不算；目標本人是已停權 owner 時，操作者自己就是其他 owner）
+    if was_owner && !stays_owner && !owners.iter().any(|o| *o != target) {
         return Err(AppError::problem(
             409,
             "LAST_OWNER",

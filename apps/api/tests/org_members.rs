@@ -547,3 +547,36 @@ async fn one_of_two_owners_can_leave(pool: PgPool) {
         (StatusCode::CONFLICT, Some("LAST_OWNER"))
     );
 }
+
+/// 另一位 owner 已被停權：剩下的唯一有效 owner 不能離開或降級；但可以降級已停權的 owner。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn suspended_owner_does_not_count_for_last_owner(pool: PgPool) {
+    let a = user(&pool, "A").await;
+    let b = user(&pool, "B").await;
+    let o = org(&pool, a.id, "verified").await;
+    member(&pool, o, a.id, "owner").await;
+    member(&pool, o, b.id, "owner").await;
+    sqlx::query("UPDATE users SET blocked_at=now() WHERE id=$1")
+        .bind(b.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let uri = format!("/orgs/{o}/members/{}", a.id);
+    for body in [json!({"role":"coordinator"}), json!({"disabled":true})] {
+        let (s, _, e) = call(&pool, "PATCH", &uri, &ck(&a.token), Some(body)).await;
+        assert_eq!(
+            (s, e["code"].as_str()),
+            (StatusCode::CONFLICT, Some("LAST_OWNER")),
+            "{e}"
+        );
+    }
+    let (s, _, e) = call(
+        &pool,
+        "PATCH",
+        &format!("/orgs/{o}/members/{}", b.id),
+        &ck(&a.token),
+        Some(json!({"role":"coordinator"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+}

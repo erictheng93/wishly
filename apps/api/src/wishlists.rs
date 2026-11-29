@@ -1150,9 +1150,12 @@ pub async fn remind_closing(pool: &PgPool) -> Result<u64, sqlx::Error> {
         "WITH d AS (UPDATE wishlists SET closes_reminded_at = now()
                      WHERE status = 'active' AND deleted_at IS NULL AND closes_reminded_at IS NULL
                        AND closes_at > now() AND closes_at <= now() + interval '24 hours'
-                     RETURNING id, owner_id, closes_at)
+                     RETURNING id, owner_id, org_id, closes_at)
          INSERT INTO notifications (user_id, channel, kind, payload)
-         SELECT owner_id, 'email', 'wishlist.closing', jsonb_build_object('wishlist_id', id, 'closes_at', closes_at) FROM d")
+         SELECT g.uid, 'email', 'wishlist.closing', jsonb_build_object('wishlist_id', d.id, 'closes_at', d.closes_at)
+           FROM d JOIN LATERAL (SELECT d.owner_id AS uid WHERE d.org_id IS NULL
+                                UNION SELECT m.user_id FROM org_members m JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL AND u.blocked_at IS NULL
+                                 WHERE d.org_id IS NOT NULL AND m.org_id = d.org_id AND m.disabled_at IS NULL AND m.role IN ('owner', 'coordinator')) g ON true")
         .execute(pool).await?.rows_affected())
 }
 

@@ -1665,3 +1665,204 @@ async fn create_site_stops_at_open_site_limit_and_closing_frees_a_slot(pool: PgP
     let (s, v) = create_site(&pool, &f, &f.coord.token, body(&f)).await;
     assert_eq!(s, StatusCode::CREATED, "{v}");
 }
+
+// ---------- 停權補位 owner、組織通知收件人 ----------
+
+async fn suspend(pool: &PgPool, st: &str, uid: Uuid) -> StatusCode {
+    let (s, _, _) = call(
+        pool,
+        "PATCH",
+        &format!("/admin/users/{uid}"),
+        &ck(st),
+        Some(json!({"blocked":true,"reason":"abuse"})),
+    )
+    .await;
+    s
+}
+async fn role_of(pool: &PgPool, org: Uuid, uid: Uuid) -> String {
+    sqlx::query_scalar("SELECT role::text FROM org_members WHERE org_id=$1 AND user_id=$2")
+        .bind(org)
+        .bind(uid)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+async fn org_owner(pool: &PgPool, org: Uuid) -> Uuid {
+    sqlx::query_scalar("SELECT user_id FROM org_members WHERE org_id=$1 AND role='owner'")
+        .bind(org)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+async fn block(pool: &PgPool, uid: Uuid) {
+    sqlx::query("UPDATE users SET blocked_at=now() WHERE id=$1")
+        .bind(uid)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// 唯一 owner 被停權：最早加入且未停權的有效 coordinator 升為 owner（跳過已停權者）；本人角色不動、解除停權不降回。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn suspending_sole_owner_promotes_earliest_valid_coordinator(pool: PgPool) {
+    let _cdn = common::cdn::init();
+    let f = fx(&pool).await; // coord 比 c2 早加入
+    let adm = staff(&pool, "adm").await;
+    let c2 = user(&pool, "c2").await;
+    member(&pool, f.org, c2.id, "coordinator").await;
+    block(&pool, f.coord.id).await;
+    let old_owner = org_owner(&pool, f.org).await;
+    assert_eq!(suspend(&pool, &adm.token, old_owner).await, StatusCode::OK);
+    assert_eq!(role_of(&pool, f.org, c2.id).await, "owner");
+    assert_eq!(role_of(&pool, f.org, f.coord.id).await, "coordinator");
+    assert_eq!(role_of(&pool, f.org, old_owner).await, "owner");
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE action='org.member.update' AND entity_id=$1 AND actor_type='staff'")
+        .bind(c2.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(n, 1);
+    let (s, _, _) = call(
+        &pool,
+        "PATCH",
+        &format!("/admin/users/{old_owner}"),
+        &ck(&adm.token),
+        Some(json!({"blocked":false,"reason":"appeal"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(role_of(&pool, f.org, c2.id).await, "owner");
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn suspending_owner_keeps_roles_when_other_owner_or_no_coordinator(pool: PgPool) {
+    let _cdn = common::cdn::init();
+    let f = fx(&pool).await;
+    let adm = staff(&pool, "adm").await;
+    let o1 = org_owner(&pool, f.org).await;
+    // 有另一位有效 owner：coordinator 不變
+    let o2 = user(&pool, "o2").await;
+    member(&pool, f.org, o2.id, "owner").await;
+    assert_eq!(suspend(&pool, &adm.token, o1).await, StatusCode::OK);
+    assert_eq!(role_of(&pool, f.org, f.coord.id).await, "coordinator");
+    // 沒有 coordinator 可升：不報錯、角色不變
+    sqlx::query("UPDATE org_members SET role='volunteer' WHERE user_id=$1")
+        .bind(f.coord.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(suspend(&pool, &adm.token, o2.id).await, StatusCode::OK);
+    assert_eq!(role_of(&pool, f.org, f.coord.id).await, "volunteer");
+    assert_eq!(role_of(&pool, f.org, o2.id).await, "owner");
+}
+
+/// 停權須 FOR UPDATE 鎖該使用者擔任 owner 的組織列（與刪帳號同序）。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn suspend_waits_on_org_lock_then_promotes(pool: PgPool) {
+    let _cdn = common::cdn::init();
+    let f = fx(&pool).await;
+    let adm = staff(&pool, "adm").await;
+    let o = org_owner(&pool, f.org).await;
+    let app = test_app(&pool);
+    let mut tx = pool.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM organizations WHERE id=$1 FOR UPDATE")
+        .bind(f.org)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let tok = adm.token.clone();
+    let h = tokio::spawn(async move {
+        call_app(
+            &app,
+            "PATCH",
+            &format!("/admin/users/{o}"),
+            &ck(&tok),
+            Some(json!({"blocked":true,"reason":"abuse"})),
+        )
+        .await
+    });
+    wait_for_blocked(&pool, pid, 1).await;
+    tx.commit().await.unwrap();
+    let (s, _, v) = h.await.unwrap();
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(role_of(&pool, f.org, f.coord.id).await, "owner");
+}
+
+async fn recipients(pool: &PgPool, kind: &str) -> Vec<Uuid> {
+    sqlx::query_scalar("SELECT user_id FROM notifications WHERE kind=$1 ORDER BY user_id")
+        .bind(kind)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// item.reopened / wishlist.closing：組織據點寄給每位有效 owner / coordinator，不含停權、停用、volunteer；個人清單只寄 owner。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn reopened_and_closing_go_to_every_valid_org_manager(pool: PgPool) {
+    let _cdn = common::cdn::init();
+    let f = fx(&pool).await;
+    let owner = org_owner(&pool, f.org).await;
+    let (blocked, disabled, vol, donor, solo) = (
+        user(&pool, "blk").await,
+        user(&pool, "dis").await,
+        user(&pool, "vol").await,
+        user(&pool, "donor").await,
+        user(&pool, "solo").await,
+    );
+    member(&pool, f.org, blocked.id, "coordinator").await;
+    member(&pool, f.org, disabled.id, "coordinator").await;
+    member(&pool, f.org, vol.id, "volunteer").await;
+    block(&pool, blocked.id).await;
+    sqlx::query("UPDATE org_members SET disabled_at=now() WHERE user_id=$1")
+        .bind(disabled.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let l = site(&pool, f.org, f.coord.id, f.ev, f.permit, "active").await;
+    let it = relief_item(&pool, l.id).await;
+    // 個人清單：只有 owner 收
+    let pl = common::wishlist(&pool, solo.id, common::ListOpts::default()).await;
+    let pit = common::item(&pool, pl.id, "個人品項", 3).await;
+    for (w, i) in [(l.id, it), (pl.id, pit)] {
+        sqlx::query("UPDATE wishlist_items SET qty_claimed=1 WHERE id=$1")
+            .bind(i)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO claims (item_id, user_id, claimer_name, qty, expires_at) VALUES ($1,$2,'d',1, now() - interval '1 minute')")
+            .bind(i).bind(donor.id).execute(&pool).await.unwrap();
+        sqlx::query("UPDATE wishlists SET closes_at = now() + interval '2 hours' WHERE id=$1")
+            .bind(w)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(wishly_api::claims::expire_due(&pool).await.unwrap(), 2);
+    assert_eq!(
+        wishly_api::wishlists::remind_closing(&pool).await.unwrap(),
+        3
+    );
+    let mut want = vec![owner, f.coord.id, solo.id];
+    want.sort();
+    for k in ["item.reopened", "wishlist.closing"] {
+        assert_eq!(recipients(&pool, k).await, want, "{k}");
+    }
+}
+
+/// enqueue_org_owners 不寄給被停權的成員。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn org_notifications_skip_suspended_members(pool: PgPool) {
+    let f = fx(&pool).await;
+    let owner = org_owner(&pool, f.org).await;
+    block(&pool, f.coord.id).await;
+    wishly_api::notify::enqueue_org_owners(
+        &pool,
+        f.org,
+        "org.event_hidden",
+        json!({"org_id": f.org}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(recipients(&pool, "org.event_hidden").await, vec![owner]);
+}
