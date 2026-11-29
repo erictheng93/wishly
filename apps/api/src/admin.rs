@@ -940,7 +940,8 @@ async fn analytics(
            UNION ALL SELECT 'view_referrer', k, n FROM (SELECT COALESCE(referrer_host, 'direct') k, count(DISTINCT vk) n FROM sv GROUP BY 1 HAVING count(DISTINCT vk) >= 5 ORDER BY n DESC LIMIT 20) r
            UNION ALL SELECT 'provider', ai.provider::text, count(DISTINCT ai.user_id) FROM auth_identities ai JOIN cu ON cu.id = ai.user_id GROUP BY 2
            UNION ALL SELECT 'locale', locale, count(*) FROM cu GROUP BY 2
-           UNION ALL SELECT 'wishlist_type', type::text, count(*) FROM wl GROUP BY 2
+           -- 公益清單（relief 且無事件）與救災據點分開計
+           UNION ALL SELECT 'wishlist_type', CASE WHEN type = 'relief' AND event_id IS NULL THEN 'charity' ELSE type::text END, count(*) FROM wl GROUP BY 2
            UNION ALL SELECT 'wishlist_visibility', visibility::text, count(*) FROM wl GROUP BY 2
            UNION ALL SELECT 'birthday_visibility', birthday_visibility::text, count(*) FROM pu WHERE birthday IS NOT NULL GROUP BY 2),
          bm AS (

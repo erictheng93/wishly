@@ -168,3 +168,21 @@ async fn stats_includes_pending_work(pool: PgPool) {
         assert_eq!(b[k], 1, "{k}");
     }
 }
+
+/// 公益清單（relief 且無事件）與救災據點分開計；各 5 筆才過 k=5 抑制
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn wishlist_type_splits_charity_from_relief(pool: PgPool) {
+    let s = staff(&pool, "營運").await;
+    let owner = user(&pool, "建立者").await;
+    let org = org(&pool, owner.id, "verified").await;
+    member(&pool, org, owner.id, "owner").await;
+    let ev = event(&pool, org).await.0;
+    let pm = permit(&pool, org, "approved", 30).await;
+    for _ in 0..5 {
+        site(&pool, org, owner.id, ev, pm, "active").await;
+        general_site(&pool, org, owner.id, "active").await;
+    }
+    let (_, _, b) = call(&pool, "GET", "/admin/analytics", &ck(&s.token), None).await;
+    assert_eq!(b["distribution"]["wishlist_type"]["relief"], 5, "{b}");
+    assert_eq!(b["distribution"]["wishlist_type"]["charity"], 5, "{b}");
+}

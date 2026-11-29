@@ -57,7 +57,7 @@ export const L = {
   get viewOther() { return grp('viewOther', ['direct', 'unknown']) },
   get reason() { return grp('reason', ['scam', 'inappropriate', 'copyright', 'personal_info', 'other']) },
   provider: { email: 'Email', line: 'LINE', google: 'Google' },
-  get wishlistType() { return grp('wishlistType', ['personal', 'registry', 'relief']) },
+  get wishlistType() { return grp('wishlistType', ['personal', 'registry', 'relief', 'charity']) },
   get wishlistVisibility() { return grp('wishlistVisibility', ['public', 'friends', 'selected', 'private']) },
   get shareLevel() { return grp('shareLevel', ['public', 'friends', 'private']) },
 } as Record<string, Record<string, string>>

@@ -181,7 +181,8 @@
       "wishlistType": {
         "personal": "Wishlist",
         "registry": "Gift registry (legacy)",
-        "relief": "Relief"
+        "relief": "Relief",
+        "charity": "Charity list"
       },
       "wishlistVisibility": {
         "public": "Public",

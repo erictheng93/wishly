@@ -181,7 +181,8 @@
       "wishlistType": {
         "personal": "Wishlist",
         "registry": "Registri hadiah (tipe lama)",
-        "relief": "Bantuan"
+        "relief": "Bantuan",
+        "charity": "Daftar amal"
       },
       "wishlistVisibility": {
         "public": "Publik",

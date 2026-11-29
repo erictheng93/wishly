@@ -181,7 +181,8 @@
       "wishlistType": {
         "personal": "心愿清单",
         "registry": "礼物登记（旧类型）",
-        "relief": "救助"
+        "relief": "救助",
+        "charity": "公益清单"
       },
       "wishlistVisibility": {
         "public": "公开",
