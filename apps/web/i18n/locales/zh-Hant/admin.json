@@ -585,6 +585,8 @@
       "view": "檢視",
       "close": "收合",
       "submittedAt": "送出時間",
+      "waited": "已等 {n} 個工作天",
+      "overdue": "逾期：已等 {n} 個工作天",
       "detailLoading": "載入詳情…",
       "status": {
         "pending_permits": "待審許可",

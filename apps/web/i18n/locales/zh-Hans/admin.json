@@ -591,6 +591,8 @@
       "view": "查看",
       "close": "收起",
       "submittedAt": "提交时间",
+      "waited": "已等 {n} 个工作日",
+      "overdue": "逾期：已等 {n} 个工作日",
       "detailLoading": "加载详情…",
       "status": {
         "pending_permits": "待审许可",

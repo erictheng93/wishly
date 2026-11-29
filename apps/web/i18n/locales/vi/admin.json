@@ -585,6 +585,8 @@
       "view": "Xem",
       "close": "Thu gọn",
       "submittedAt": "Ngày nộp",
+      "waited": "Đã chờ {n} ngày làm việc",
+      "overdue": "Quá hạn: {n} ngày làm việc",
       "detailLoading": "Đang tải chi tiết…",
       "status": {
         "pending_permits": "Giấy phép chờ duyệt",

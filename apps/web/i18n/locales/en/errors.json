@@ -127,6 +127,7 @@
     "ALREADY_MEMBER": "You are already a member of this organization.",
     "EVENT_UNAVAILABLE": "The selected event does not exist, was merged, or is hidden.",
     "PERMIT_INVALID": "The permit is not approved yet or has expired.",
+    "SITE_LIMIT": "This organization has reached the limit of 200 open sites. Close sites you no longer use to add more.",
     "TAX_ID_TAKEN": "This tax ID already belongs to a pending or approved organization.",
     "ORG_DRAFT_EXISTS": "You already have a draft organization. Finish or withdraw it first.",
     "RESUBMIT_TOO_EARLY": "It is too soon to resubmit. Try again later.",

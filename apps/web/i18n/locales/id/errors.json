@@ -127,6 +127,7 @@
     "ALREADY_MEMBER": "Anda sudah menjadi anggota organisasi ini.",
     "EVENT_UNAVAILABLE": "Peristiwa yang dipilih tidak ada, sudah digabung, atau disembunyikan.",
     "PERMIT_INVALID": "Izin belum disetujui atau sudah kedaluwarsa.",
+    "SITE_LIMIT": "Organisasi telah mencapai batas 200 lokasi yang belum ditutup. Tutup lokasi yang tidak dipakai untuk menambah baru.",
     "TAX_ID_TAKEN": "NPWP/nomor pajak ini sudah dipakai organisasi yang sedang diajukan atau disetujui.",
     "ORG_DRAFT_EXISTS": "Anda sudah memiliki organisasi draf. Selesaikan atau tarik terlebih dahulu.",
     "RESUBMIT_TOO_EARLY": "Belum waktunya mengajukan ulang. Coba lagi nanti.",

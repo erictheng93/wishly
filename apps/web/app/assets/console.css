@@ -56,7 +56,7 @@
 .c-admin .c-badge{text-transform:uppercase;font-size:11px;letter-spacing:.1em}
 .c-admin .c-badge.pending,.c-admin .c-badge.needs_changes,.c-admin .c-badge.open{color:var(--fg);border-color:var(--ink-line)}
 .c-admin .c-badge.verified,.c-admin .c-badge.approved,.c-admin .c-badge.actioned,.c-admin .c-badge.recovered,.c-admin .c-badge.won{color:var(--ok);border-color:currentColor}
-.c-admin .c-badge.written_off,.c-admin .c-badge.revoked,.c-admin .c-badge.lost,.c-admin .c-badge.chargeback{color:var(--bad);border-color:currentColor}
+.c-admin .c-badge.overdue,.c-admin .c-badge.written_off,.c-admin .c-badge.revoked,.c-admin .c-badge.lost,.c-admin .c-badge.chargeback{color:var(--bad);border-color:currentColor}
 
 /* ── KPI 磚（index / analytics 共用 class） ─ */
 .k-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));background:var(--card);margin:0;border-top:1px solid var(--ink-line);border-left:1px solid var(--line)}
