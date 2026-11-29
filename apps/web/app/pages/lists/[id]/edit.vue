@@ -14,6 +14,7 @@ const del = ref<any>(null), delBusy = ref(false), delErr = ref('')
 const pubBusy = ref(false), pubErrs = ref<string[]>([])
 const canNativeShare = ref(false), invite = ref<any>(null), inviteOn = ref(false), inviteBusy = ref(false), inviteErr = ref('')
 const external = ref(false), copied = ref(false), showShare = ref(false)
+const rcpt2 = reactive({ name: '', phone: '' }), rcptMask = ref<any>(null) // 組織清單收件人：後端只回遮罩值，留空 = 不修改
 const addrOpen = ref(false), addrEl = ref<HTMLElement>()
 // fromItem：從品項表單過來填收件資訊，存好後自動回到品項表單（草稿由 ItemSheet 保留）
 let fromItem = false
@@ -69,6 +70,7 @@ async function load(quiet = false) {
     err.value = ''; stale.value = false
   } catch (e) { err.value = errMsg(e) } finally { loading.value = false }
   loadReceipts(); if (!permits.value.length) loadPermits()
+  if (w.value?.type === 'relief') rcptMask.value = await api(`/wishlists/${id}/shipping-address`).catch(() => null)
   clearTimeout(poll)
   if (items.value.some(i => i.image_status === 'pending')) poll = setTimeout(() => load(true), 4000) // 圖片處理中輪詢
 }
@@ -103,6 +105,13 @@ async function patchList(body: any, ok = t('lists.edit.saved')) {
     }
     return false
   }
+}
+async function saveRecipient() {
+  const body: any = {}
+  if (rcpt2.name.trim()) body.recipient_name = rcpt2.name.trim()
+  if (rcpt2.phone.trim()) body.recipient_phone = rcpt2.phone.trim()
+  if (!Object.keys(body).length) return
+  if (await patchList(body)) { rcpt2.name = ''; rcpt2.phone = ''; rcptMask.value = await api(`/wishlists/${id}/shipping-address`).catch(() => null) }
 }
 async function saveMeta() {
   surpriseErr.value = ''
@@ -248,6 +257,12 @@ const closed = computed(() => w.value && ['closed', 'archived'].includes(w.value
           <select name="permit_id" :value="w.permit_id" @change="patchList({ permit_id: ($event.target as HTMLSelectElement).value })"><option v-for="p in permitOpts" :key="p.id" :value="p.id">{{ p.permit_no }} · {{ p.valid_from }} - {{ p.valid_to }}{{ p.valid_to < taipeiToday() ? ` (${$t('org.relief.permitExpiredOpt')})` : '' }}</option></select>
           <small class="c-mute">{{ $t('org.relief.permitResumeHint') }}</small>
         </label>
+        <form class="c-mt12 c-mb16" @submit.prevent="saveRecipient">
+          <label class="c-field"><span>{{ $t('org.relief.stRecipient') }}</span><input v-model="rcpt2.name" name="recipient_name" maxlength="50" :disabled="closed"></label>
+          <label class="c-field"><span>{{ $t('org.relief.stPhone') }}</span><input v-model="rcpt2.phone" name="recipient_phone" type="tel" maxlength="20" :disabled="closed"></label>
+          <small v-if="rcptMask?.has_shipping_address" class="c-mute">{{ $t('org.relief.rcptKeep', { name: rcptMask.recipient_name, phone: rcptMask.phone }) }}</small>
+          <button class="c-btn c-mt" :disabled="closed || (!rcpt2.name.trim() && !rcpt2.phone.trim())">{{ $t('org.relief.rcptSave') }}</button>
+        </form>
         <label class="c-field"><span>{{ $t(general ? 'org.relief.gSiteStatusLabel' : 'org.relief.siteStatusLabel') }}</span>
           <select name="site_status" :value="w.site_status" @change="patchList({ site_status: ($event.target as HTMLSelectElement).value })"><option v-for="s in ['active', 'paused', 'closed']" :key="s" :value="s">{{ $t(`org.relief.siteStatus.${s}`) }}</option></select>
         </label>

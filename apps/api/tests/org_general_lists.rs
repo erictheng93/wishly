@@ -913,6 +913,146 @@ async fn general_list_crowdfund_orders_to_site_address(pool: PgPool) {
     assert_all_reconciled(&pool).await;
 }
 
+async fn dec_address(pool: &PgPool, wl: Uuid) -> (String, String, String) {
+    let (n, p, a): (Vec<u8>, Vec<u8>, Vec<u8>) = sqlx::query_as(
+        "SELECT recipient_name_enc, phone_enc, address_enc FROM shipping_addresses WHERE wishlist_id=$1",
+    )
+    .bind(wl)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let o = |b: &[u8]| wishly_api::sealed::open_str(b).unwrap();
+    (o(&n), o(&p), o(&a))
+}
+
+/// 建立後可改收件人姓名 / 電話；只帶電話時姓名與地址不變；新採購單快照帶新值；稽核不含明文
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn general_list_recipient_editable_via_patch(pool: PgPool) {
+    let f = fx(&pool).await;
+    let (_, v) = create_general(&pool, &f, &f.coord.token).await;
+    let wl = id(&v);
+    let (s, v) = patch(
+        &pool,
+        &f.coord.token,
+        wl,
+        json!({"recipient_phone":"02-2345-6789"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(!v.to_string().contains("2345"), "回應不可含明文電話：{v}");
+    assert_eq!(
+        dec_address(&pool, wl).await,
+        (
+            "王小明".into(),
+            "02-2345-6789".into(),
+            "花蓮縣光復鄉中山路一號".into()
+        )
+    );
+    let (s, v) = patch(
+        &pool,
+        &f.coord.token,
+        wl,
+        json!({"recipient_name":"李大華","recipient_phone":"0922-111-222"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let item: Uuid = sqlx::query_scalar(
+        "INSERT INTO wishlist_items(wishlist_id,title,qty_needed,funding_mode,target_points,funding_status,funding_deadline,fulfillment_type,category,urgency)
+         VALUES($1,'發電機',1,'crowdfund',100,'open',now()+interval '7 days','concierge','other','high') RETURNING id")
+        .bind(wl).fetch_one(&pool).await.unwrap();
+    let (s, v) = patch(&pool, &f.coord.token, wl, json!({"status":"active"})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let u = user(&pool, "贊").await;
+    grant(&pool, u.id, 100).await;
+    let app = test_app(&pool);
+    let (s, _, v) = pledge(&app, item, &u.token, 100).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let snap: Vec<u8> = sqlx::query_scalar(
+        "SELECT shipping_address_snapshot FROM purchase_orders WHERE item_id=$1",
+    )
+    .bind(item)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let j: Value = serde_json::from_str(&wishly_api::sealed::open_str(&snap).unwrap()).unwrap();
+    assert_eq!(
+        (j["recipient_name"].as_str(), j["phone"].as_str()),
+        (Some("李大華"), Some("0922-111-222"))
+    );
+    assert_eq!(j["address"], json!("花蓮縣光復鄉中山路一號"));
+    let diffs: Vec<Value> = sqlx::query_scalar(
+        "SELECT diff FROM audit_logs WHERE action='wishlist.shipping_address.update' AND entity_id=$1",
+    )
+    .bind(wl)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(diffs.len(), 2);
+    for d in diffs {
+        assert_eq!(d, json!({"changed": true}));
+    }
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn recipient_patch_validation_and_permissions(pool: PgPool) {
+    let f = fx(&pool).await;
+    let (_, v) = create_general(&pool, &f, &f.coord.token).await;
+    let wl = id(&v);
+    let (s, v) = patch(
+        &pool,
+        &f.coord.token,
+        wl,
+        json!({"recipient_phone":"abcdefgh"}),
+    )
+    .await;
+    assert_eq!(
+        (s, ptr_code(&v)),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ("/recipient_phone", "FORMAT")
+        )
+    );
+    let (s, _) = patch(&pool, &f.coord.token, wl, json!({"recipient_name":""})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, _) = patch(&pool, &f.coord.token, wl, json!({"recipient_phone":null})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    // 個人清單
+    let me = user(&pool, "個人").await;
+    let own = wishlist(
+        &pool,
+        me.id,
+        ListOpts {
+            status: Some("draft"),
+            ..Default::default()
+        },
+    )
+    .await;
+    for k in ["recipient_name", "recipient_phone"] {
+        let (s, v) = patch(&pool, &me.token, own.id, json!({ k: "王小明" })).await;
+        assert_eq!(
+            (s, ptr_code(&v)),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                (format!("/{k}").as_str(), "NOT_APPLICABLE")
+            )
+        );
+    }
+    // volunteer（非 owner / coordinator）與既有 PATCH 無權限時相同
+    let vw = user(&pool, "vw").await;
+    member(&pool, f.org, vw.id, "volunteer").await;
+    let base = patch(&pool, &vw.token, wl, json!({"title":"改標題"})).await;
+    let got = patch(
+        &pool,
+        &vw.token,
+        wl,
+        json!({"recipient_phone":"0911-000-000"}),
+    )
+    .await;
+    assert_eq!(base, got);
+    assert_ne!(base.0, StatusCode::OK);
+    assert_eq!(dec_address(&pool, wl).await.1, "0912-345-678");
+}
+
 /// 公開 status 帶出開關（dev 預設開）
 #[sqlx::test(migrations = "../../db/migrations")]
 async fn public_status_reports_charity_flag(pool: PgPool) {

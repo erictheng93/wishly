@@ -237,6 +237,8 @@
       "stSubmit": "Tạo điểm nhận",
       "site": "Điểm nhận",
       "siteAddr": "Địa chỉ nhận hàng",
+      "rcptKeep": "Hiện tại: {name} / {phone}. Để trống nếu không đổi.",
+      "rcptSave": "Lưu người nhận",
       "siteStatusLabel": "Trạng thái điểm nhận",
       "categoryLabel": "Loại vật phẩm",
       "urgencyLabel": "Mức khẩn cấp",
