@@ -615,6 +615,7 @@
       "noDocs": "没有文档",
       "permits": "劝募许可",
       "noPermits": "没有许可",
+      "noPermitHint": "没有有效许可，通过后只能开公益清单",
       "validRange": "{from} ~ {to}",
       "reviewNote": "审核备注",
       "members": "成员",

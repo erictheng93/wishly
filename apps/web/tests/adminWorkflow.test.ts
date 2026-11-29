@@ -28,11 +28,25 @@ const stubs = {
 const settle = async () => { await flush(); await flush(); await nextTick() }
 function show(c: any) { const m = mount(c, {}, stubs, { fmtCount, fmtTime, fmtPts, ORDER_STATUS, orderActions, label: (m: any, k: string) => m[k] }); mounted.push(m); return m.el }
 beforeEach(() => {
-  for (const [k, v] of Object.entries({ ORDER_STATUS, orderActions, fmtPts, fmtCount, computed, nextTick, onMounted, reactive, ref, watch, definePageMeta: () => {}, useHead: () => {}, useApi: () => ({ api }), useAuth: () => ({ user: ref({ staff_roles: ['admin'] }) }), hasStaffRole, STAFF_ROLES, fmtTime: (v: any) => v, intlLocale: () => 'zh-TW', errMsg: (e: any) => e.message, maskEmail, useRoute: () => route, useRouter: () => ({ replace }) })) vi.stubGlobal(k, v)
+  for (const [k, v] of Object.entries({ useCharityEnabled: async () => ref(true), ORDER_STATUS, orderActions, fmtPts, fmtCount, computed, nextTick, onMounted, reactive, ref, watch, definePageMeta: () => {}, useHead: () => {}, useApi: () => ({ api }), useAuth: () => ({ user: ref({ staff_roles: ['admin'] }) }), hasStaffRole, STAFF_ROLES, fmtTime: (v: any) => v, intlLocale: () => 'zh-TW', errMsg: (e: any) => e.message, maskEmail, useRoute: () => route, useRouter: () => ({ replace }) })) vi.stubGlobal(k, v)
   route.query = { view: 'rows' } // 檢舉頁預設依對象；既有逐筆測試明指檢視
 })
 afterEach(() => { mounted.splice(0).forEach(m => m.unmount()); vi.unstubAllGlobals(); api.mockReset(); replace.mockReset() })
 
+it('待審組織沒有有效許可：開關開啟時顯示只能開公益清單的提示，有已核准未過期許可或審核中皆不顯示', async () => {
+  const hint = async (status: string, permits: any[]) => {
+    const org = { id: 'org', display_name: 'Org', verification_status: status }
+    api.mockImplementation(async (url: string) => url === '/admin/orgs' ? { data: [org] } : { org, documents: [], permits, members: [] })
+    const el = show(Orgs); await settle()
+    el.querySelector<HTMLButtonElement>('article button')!.click(); await settle()
+    return !!el.querySelector('[data-testid="no-permit-hint"]')
+  }
+  expect(await hint('pending', [])).toBe(true)
+  expect(await hint('pending', [{ id: 'p', status: 'pending', valid_to: '2999-01-01' }])).toBe(true)
+  expect(await hint('pending', [{ id: 'p', status: 'approved', valid_to: '2000-01-01' }])).toBe(true)
+  expect(await hint('pending', [{ id: 'p', status: 'approved', valid_to: '2999-01-01' }])).toBe(false)
+  expect(await hint('verified', [])).toBe(false)
+})
 it('組織撤銷先填理由，第二次確認保留理由；許可直接下載對應文件', async () => {
   const org = { id: 'org', display_name: 'Org', verification_status: 'verified' }
   api.mockImplementation(async (url: string) => url === '/admin/orgs' ? { data: [org] } : { org, documents: [{ id: 'doc', kind: 'permit', content_type: 'application/pdf' }], permits: [{ id: 'permit', permit_no: 'P-123', status: 'approved', document_id: 'doc' }], members: [] })

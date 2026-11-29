@@ -120,7 +120,7 @@
     "SITE_CLOSED": "此据点已结束，无法再操作",
     "ALREADY_VOIDED": "此实收记录已作废",
     "INVALID_STATE": "目前状态不允许这个操作，请刷新后再试",
-    "PERMIT_REQUIRED": "需至少一张已核准的劝募许可才能通过审核",
+    "PERMIT_REQUIRED": "需要有效的劝募许可才能进行这项操作",
     "LAST_OWNER": "组织至少需要一位有效的拥有者；若要离开或降级，请先把拥有者角色转给其他成员",
     "ORG_ROLE_REQUIRED": "你的组织角色权限不足，请联系拥有者",
     "INVITE_EXPIRED": "邀请已过期或已被取消，请向对方索取新的邀请",

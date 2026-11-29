@@ -5,6 +5,8 @@ definePageMeta({ middleware: 'staff', staffRole: 'moderator' })
 const { t, te } = useI18n()
 useHead({ title: () => t('admin.orgs.title') })
 const { api } = useApi()
+const charityOn = ref(false) // 不 await：頁面不必等 /public/status 才出現，提示晚一點出來即可
+useCharityEnabled().then((c) => { charityOn.value = c.value })
 const STATUSES = ['pending', 'pending_permits', 'needs_changes', 'verified', 'rejected']
 // 可標記補件的欄位（後端 FLAGGABLE）；標籤沿用申請表 org.apply.f.*，其餘三項用 admin.orgs.flag.*
 const FLAGS = ['legal_name', 'display_name', 'org_type', 'tax_id', 'registration_no', 'authority', 'website', 'intro', 'logo_key', 'rep_name', 'contact_name', 'contact_title', 'contact_phone', 'public_email', 'public_phone', 'documents', 'permits']
@@ -12,7 +14,10 @@ const show = (f: string, v: any) => v == null || v === '' ? '—' : f === 'org_t
 const flagLabel = (f: string) => t(['logo_key', 'documents', 'permits'].includes(f) ? `admin.orgs.flag.${f}` : `org.apply.f.${f}`)
 const qs = useRoute().query.status
 const status = ref(typeof qs === 'string' && STATUSES.includes(qs) ? qs : 'pending')
-const now = Date.now() // 等待天數以載入頁面當下計
+const today = new Date().toISOString().slice(0, 10)
+// 沒有任何有效（已核准且未過期）許可：通過後只能開公益清單
+const noValidPermit = (permits: any[]) => !permits.some(p => p.status === 'approved' && p.valid_to >= today)
+const now = Date.now()// 等待天數以載入頁面當下計
 const rows = ref<any[]>([]), cursor = ref<string | null>(null), loading = ref(false)
 const err = ref(''), msg = ref(''), dErr = ref('') // dErr：展開的詳情內的錯誤（下載、載入詳情），顯示在卡片內而非頁首
 
@@ -175,6 +180,7 @@ async function submitRestore() {
           </div>
           <p v-else-if="detail.org.revoked_at" class="c-mute c-mt" data-restore-expired>{{ $t('admin.orgs.restore.expired') }}</p>
 
+          <p v-if="charityOn && detail.org.verification_status === 'pending' && noValidPermit(detail.permits)" class="c-mute c-mt" data-testid="no-permit-hint">{{ $t('admin.orgs.noPermitHint') }}</p>
           <div v-if="['pending', 'verified'].includes(detail.org.verification_status)" class="c-row wrap c-mt">
             <template v-if="detail.org.verification_status === 'pending'">
               <button class="c-btn c-grow primary" @click="open('org', detail.org, 'approve')">{{ $t('admin.orgs.orgAction.approve') }}</button>

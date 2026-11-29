@@ -609,6 +609,7 @@
       "noDocs": "沒有文件",
       "permits": "勸募許可",
       "noPermits": "沒有許可",
+      "noPermitHint": "沒有有效許可，通過後只能開公益清單",
       "validRange": "{from} ~ {to}",
       "reviewNote": "審核備註",
       "members": "成員",

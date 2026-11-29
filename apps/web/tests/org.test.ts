@@ -36,6 +36,19 @@ describe('申請第 3 步與接下來', () => {
     expect(permitStepError({ documents: [{ kind: 'permit' }] }, [{}], false)).toBe('org.apply.docsRequired')
     expect(permitStepError(null, [], false)).toBe('org.apply.docsRequired')
     expect(permitStepError(doc, [{}], true)).toBe('org.apply.permitPending')
+    // 開關關閉：partial 不影響舊行為
+    expect(permitStepError(doc, [], false, false, true)).toBe('org.apply.docsRequired')
+  })
+  it('公益清單開啟：許可選填', () => {
+    expect(permitStepError(doc, [], false, true)).toBeNull()
+    expect(permitStepError(null, [], false, true)).toBe('org.apply.regRequired') // 登記證照舊必填，訊息不再提許可
+    expect(permitStepError({ documents: [{ kind: 'permit' }] }, [{}], false, true)).toBe('org.apply.regRequired')
+    expect(permitStepError(doc, [], true, true)).toBe('org.apply.permitPending')
+    expect(permitStepError(doc, [], false, true, true)).toBe('org.apply.permitPartial') // 填一半仍擋
+    expect(permitStepError(doc, [{}], false, true, true)).toBe('org.apply.permitPartial')
+    expect(stepOf({ ...base, documents: [{ kind: 'registration' }] }, [], true)).toBe(4)
+    expect(stepOf({ ...base, documents: [{ kind: 'registration' }] }, [], false)).toBe(3)
+    expect(stepOf(base, [], true)).toBe(3)
   })
   it('nextSteps', () => {
     const done = (e: unknown[], s: any[]) => nextSteps(e, s).map(x => x.done)
