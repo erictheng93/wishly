@@ -1630,3 +1630,38 @@ async fn apply_permit_rebinds_only_open_sites_with_invalid_permits(pool: PgPool)
     let (s, _, e) = apply(fresh, tk).await; // 重按沒有可換的
     assert_eq!((s, e["updated"].as_i64()), (StatusCode::OK, Some(0)));
 }
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn create_site_is_rate_limited_per_user(pool: PgPool) {
+    let f = fx(&pool).await;
+    // 預填：本小時已用 20 次 → 第 21 次 429
+    sqlx::query("INSERT INTO rate_limits (key, window_start, count) VALUES ($1, to_timestamp(floor(extract(epoch FROM now()) / 3600) * 3600), 20)")
+        .bind(format!("org-site:{}", f.coord.id)).execute(&pool).await.unwrap();
+    let (s, v) = create_site(&pool, &f, &f.coord.token, body(&f)).await;
+    assert_eq!(
+        (s, v["code"].as_str().unwrap()),
+        (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED")
+    );
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn create_site_stops_at_open_site_limit_and_closing_frees_a_slot(pool: PgPool) {
+    let f = fx(&pool).await;
+    sqlx::query(
+        "INSERT INTO wishlists (owner_id, type, visibility, status, slug, title, org_id, event_id, permit_id, site_address, site_status)
+         SELECT $1,'relief','public','draft',substr(md5(g::text),1,10),'據點 '||g,$2,$3,$4,'花蓮縣光復鄉中山路一號','active'
+           FROM generate_series(1, $5::int) g")
+        .bind(f.coord.id).bind(f.org).bind(f.ev).bind(f.permit)
+        .bind(wishly_api::org_sites::MAX_OPEN_SITES as i32)
+        .execute(&pool).await.unwrap();
+    let (s, v) = create_site(&pool, &f, &f.coord.token, body(&f)).await;
+    assert_eq!(
+        (s, v["code"].as_str().unwrap()),
+        (StatusCode::CONFLICT, "SITE_LIMIT")
+    );
+    // 已關閉的不計入
+    sqlx::query("UPDATE wishlists SET site_status='closed' WHERE id = (SELECT id FROM wishlists WHERE org_id=$1 LIMIT 1)")
+        .bind(f.org).execute(&pool).await.unwrap();
+    let (s, v) = create_site(&pool, &f, &f.coord.token, body(&f)).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+}

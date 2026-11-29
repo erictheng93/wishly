@@ -127,6 +127,7 @@
     "ALREADY_MEMBER": "Bạn đã là thành viên của tổ chức này.",
     "EVENT_UNAVAILABLE": "Sự kiện đã chọn không tồn tại, đã được gộp hoặc đã bị ẩn.",
     "PERMIT_INVALID": "Giấy phép chưa được duyệt hoặc đã hết hạn.",
+    "SITE_LIMIT": "Tổ chức đã đạt giới hạn 200 điểm chưa đóng. Hãy đóng các điểm không còn dùng để thêm mới.",
     "TAX_ID_TAKEN": "Mã số thuế này đã thuộc về một tổ chức đang chờ duyệt hoặc đã được duyệt.",
     "ORG_DRAFT_EXISTS": "Bạn đã có một tổ chức bản nháp. Hãy hoàn tất hoặc rút lại trước.",
     "RESUBMIT_TOO_EARLY": "Chưa đến lúc nộp lại. Hãy thử lại sau.",
