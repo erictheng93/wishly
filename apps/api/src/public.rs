@@ -301,7 +301,7 @@ async fn render(
                          COALESCE((SELECT updated_at FROM organizations WHERE id = w.org_id), w.updated_at)) AS updated_at,
                 EXISTS (SELECT 1 FROM wishlist_items WHERE wishlist_id = w.id AND deleted_at IS NULL AND funding_mode = 'support') AS has_support
          FROM wishlists w JOIN users u ON u.id = w.owner_id
-         WHERE w.slug = $1::bpchar AND w.deleted_at IS NULL AND u.blocked_at IS NULL")
+         WHERE w.slug = $1::bpchar AND w.deleted_at IS NULL AND (w.org_id IS NOT NULL OR u.blocked_at IS NULL)")
         .bind(slug).fetch_optional(&st.pool).await?.ok_or(AppError::NotFound)?;
     if w.status == "draft" || w.status == "archived" {
         return Err(AppError::NotFound);

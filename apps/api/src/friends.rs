@@ -617,27 +617,31 @@ async fn feed(u: CurrentUser, State(st): State<AppState>) -> R<Json<Value>> {
         String,
         String,
         String,
-        Uuid,
+        Option<Uuid>,
         String,
+        Option<String>,
         Option<String>,
     );
     let gifts: Vec<GiftRow> = sqlx::query_as(
-        "SELECT c.delivered_at, i.title, i.image_key, i.image_status::text, w.slug::text, w.title, o.id, o.display_name, o.handle
+        "SELECT c.delivered_at, i.title, i.image_key, i.image_status::text, w.slug::text, w.title,
+                CASE WHEN g.id IS NULL THEN o.id END, COALESCE(g.display_name, o.display_name), CASE WHEN g.id IS NULL THEN o.handle END, g.slug::text
          FROM claims c
          JOIN wishlist_items i ON i.id = c.item_id
          JOIN wishlists w ON w.id = i.wishlist_id AND w.deleted_at IS NULL AND w.moderation_status = 'ok'
-         JOIN users o ON o.id = w.owner_id AND o.deleted_at IS NULL AND o.blocked_at IS NULL
-         WHERE c.user_id = $1 AND c.status = 'delivered' AND c.delivered_at > now() - interval '30 days'
+         JOIN users o ON o.id = w.owner_id
+         LEFT JOIN organizations g ON g.id = w.org_id
+         WHERE (w.org_id IS NOT NULL OR (o.deleted_at IS NULL AND o.blocked_at IS NULL))
+           AND c.user_id = $1 AND c.status = 'delivered' AND c.delivered_at > now() - interval '30 days'
          ORDER BY c.delivered_at DESC LIMIT 30")
         .bind(u.id).fetch_all(&st.pool).await?;
     events.extend(
         gifts
             .into_iter()
-            .map(|(at, it, ik, is, slug, wt, oid, on, oh)| {
+            .map(|(at, it, ik, is, slug, wt, oid, on, oh, gs)| {
                 (
                     at,
                     json!({
-        "kind": "delivered", "at": at, "owner": { "id": oid, "display_name": on, "handle": oh },
+        "kind": "delivered", "at": at, "owner": { "id": oid, "display_name": on, "handle": oh }, "org_slug": gs,
         "wishlist": { "slug": slug, "title": wt },
         "item": { "title": it, "image_url": crate::public::image_url(ik.as_deref(), &is) } }),
                 )
