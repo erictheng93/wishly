@@ -107,6 +107,22 @@ test('公益清單：無許可組織建立 → 加品項 → 上線 → 訪客�
   } finally { await ctx.close(); await vctx.close() }
 })
 
+test('公益清單：開關關閉時 ?general=1 導回主控台，且不給入口', async ({ browser }) => {
+  const o = await mkOrg('genoff', { permit: false })
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  await loginBrowser(ctx, o.u)
+  const p = await ctx.newPage()
+  try {
+    await p.route('**/api/v1/public/status', async (route) => {
+      const res = await route.fetch()
+      await route.fulfill({ response: res, json: { ...(await res.json()), charity_lists_enabled: false } })
+    })
+    await p.goto(`/orgs/${o.org}/sites/new?general=1`)
+    await expect(p).toHaveURL(new RegExp(`/orgs/${o.org}$`))
+    await expect(p.getByRole('link', { name: '新增公益清單' })).toHaveCount(0)
+  } finally { await ctx.close() }
+})
+
 test('公益清單：與救災據點並列於主控台；救災據點建立表單不變', async ({ browser }) => {
   const o = await mkOrg('genmix', { permit: true })
   const permit = sql(`SELECT id FROM org_permits WHERE org_id = '${o.org}'`)

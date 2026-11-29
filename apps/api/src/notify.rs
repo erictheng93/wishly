@@ -561,10 +561,12 @@ pub fn inbox_link(kind: &str, payload: &Value) -> String {
             Some(h) => format!("/u/{h}"),
             None => "/friends".into(),
         },
-        "wishlist.supported" => match payload["wishlist_id"].as_str() {
-            Some(w) => format!("/lists/{w}/edit"),
-            None => "/dashboard".into(),
-        },
+        "wishlist.supported" | "item.reopened" | "wishlist.closing" => {
+            match payload["wishlist_id"].as_str() {
+                Some(w) => format!("/lists/{w}/edit"),
+                None => "/dashboard".into(),
+            }
+        }
         "auth.password_changed"
         | "auth.new_device"
         | "auth.identity_linked"
@@ -2280,6 +2282,19 @@ mod tests {
             assert!(inbox_link(kind, &p).starts_with('/'), "{kind}");
         }
         assert!(!KINDS.contains(&"event.reminder"));
+    }
+
+    #[test]
+    fn inbox_link_goes_to_wishlist_editor() {
+        let p = json!({"wishlist_id": "w-1"});
+        for k in ["item.reopened", "wishlist.closing"] {
+            assert_eq!(inbox_link(k, &p), "/lists/w-1/edit", "{k}");
+            assert_eq!(
+                inbox_link(k, &json!({})),
+                "/dashboard",
+                "{k}：沒有清單 id 退回儀表板"
+            );
+        }
     }
 
     #[test]
