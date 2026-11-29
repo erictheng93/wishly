@@ -136,10 +136,11 @@ pub(crate) fn logo_url(key: Option<&str>) -> Value {
     json!(key.map(|k| crate::uploads::S3::get().public_url(k)))
 }
 
-/// 驗證並正規化；回傳有帶的欄位名（供 needs_changes 鎖欄位用）。給了就不可為空（本版不支援清空欄位）。
-/// 選填欄位：PATCH 帶空字串＝清空（存 NULL）；其餘欄位空字串仍回 422。
+/// 選填欄位：PATCH 帶空字串＝清空（存 NULL）；其餘欄位空字串回 422。
 const OPTIONAL: &[&str] = &["website", "intro", "contact_title", "public_phone"];
 
+/// 驗證並正規化；回傳有帶的欄位名（供 needs_changes 鎖欄位用）。
+/// 選填欄位（列於 `OPTIONAL`）空字串＝清空，其餘給了就不可為空；contact_phone 為加密欄位，不支援清空。
 fn clean(mut f: Fields) -> R<(Fields, Vec<&'static str>)> {
     let mut names = vec![];
     macro_rules! chk {
