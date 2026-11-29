@@ -137,6 +137,9 @@ pub(crate) fn logo_url(key: Option<&str>) -> Value {
 }
 
 /// 驗證並正規化；回傳有帶的欄位名（供 needs_changes 鎖欄位用）。給了就不可為空（本版不支援清空欄位）。
+/// 選填欄位：PATCH 帶空字串＝清空（存 NULL）；其餘欄位空字串仍回 422。
+const OPTIONAL: &[&str] = &["website", "intro", "contact_title", "public_phone"];
+
 fn clean(mut f: Fields) -> R<(Fields, Vec<&'static str>)> {
     let mut names = vec![];
     macro_rules! chk {
@@ -144,7 +147,7 @@ fn clean(mut f: Fields) -> R<(Fields, Vec<&'static str>)> {
             if let Some(s) = &f.$n {
                 let p = concat!("/", stringify!($n));
                 let t = validate::text(s, p, $multi)?;
-                if t.is_empty() || t.chars().count() > $max {
+                if (t.is_empty() && !OPTIONAL.contains(&stringify!($n))) || t.chars().count() > $max {
                     return Err(AppError::invalid(p, "LENGTH", "不可為空且長度須在限制內"));
                 }
                 f.$n = Some(t);
@@ -390,9 +393,9 @@ async fn patch(
     sqlx::query(
         "UPDATE organizations SET legal_name=COALESCE($2,legal_name), display_name=COALESCE($3,display_name), org_type=COALESCE($4,org_type),
            tax_id=COALESCE($5,tax_id), registration_no=COALESCE($6,registration_no), authority=COALESCE($7,authority),
-           website=COALESCE($8,website), intro=COALESCE($9,intro), rep_name=COALESCE($10,rep_name), contact_name=COALESCE($11,contact_name),
-           contact_title=COALESCE($12,contact_title), contact_phone_enc=COALESCE($13,contact_phone_enc),
-           public_email=COALESCE($14,public_email), public_phone=COALESCE($15,public_phone),
+           website=NULLIF(COALESCE($8,website),''), intro=NULLIF(COALESCE($9,intro),''), rep_name=COALESCE($10,rep_name), contact_name=COALESCE($11,contact_name),
+           contact_title=NULLIF(COALESCE($12,contact_title),''), contact_phone_enc=COALESCE($13,contact_phone_enc),
+           public_email=COALESCE($14,public_email), public_phone=NULLIF(COALESCE($15,public_phone),''),
            verification_status=CASE WHEN $16 THEN 'draft' ELSE verification_status END,
            flagged_fields=CASE WHEN $16 THEN '{}' ELSE flagged_fields END,
            logo_key=CASE WHEN $17 THEN $18 ELSE logo_key END
