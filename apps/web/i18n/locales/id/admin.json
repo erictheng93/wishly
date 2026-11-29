@@ -585,6 +585,8 @@
       "view": "Lihat",
       "close": "Ciutkan",
       "submittedAt": "Diajukan",
+      "waited": "Menunggu {n} hari kerja",
+      "overdue": "Terlambat: {n} hari kerja",
       "detailLoading": "Memuat detail…",
       "status": {
         "pending_permits": "Izin menunggu tinjauan",

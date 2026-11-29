@@ -1862,7 +1862,16 @@ fn render_inner(lang: Lang, kind: &str, title: &str, payload: &Value) -> (String
             let list = |i: usize, sep: &str| -> String {
                 let s = ITEMS
                     .iter()
-                    .filter_map(|(k, n)| payload[*k].as_i64().map(|v| format!("{} {v}", n[i])))
+                    .filter_map(|(k, n)| {
+                        payload[*k].as_i64().map(|v| {
+                            // 待審組織另帶逾期件數（等待超過 5 個日曆天，見 staff_digest_tick）
+                            let od = if *k == "orgs" { payload["orgs_overdue"].as_i64().filter(|n| *n > 0) } else { None };
+                            match od {
+                                Some(o) => format!("{} {v} ({})", n[i], [format!("{o} 件逾期"), format!("{o} overdue"), format!("{o} quá hạn"), format!("{o} terlambat")][i]),
+                                None => format!("{} {v}", n[i]),
+                            }
+                        })
+                    })
                     .collect::<Vec<_>>()
                     .join(sep);
                 let mut c = s.chars();

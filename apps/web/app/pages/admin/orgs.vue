@@ -12,6 +12,7 @@ const show = (f: string, v: any) => v == null || v === '' ? '—' : f === 'org_t
 const flagLabel = (f: string) => t(['logo_key', 'documents', 'permits'].includes(f) ? `admin.orgs.flag.${f}` : `org.apply.f.${f}`)
 const qs = useRoute().query.status
 const status = ref(typeof qs === 'string' && STATUSES.includes(qs) ? qs : 'pending')
+const now = Date.now() // 等待天數以載入頁面當下計
 const rows = ref<any[]>([]), cursor = ref<string | null>(null), loading = ref(false)
 const err = ref(''), msg = ref(''), dErr = ref('') // dErr：展開的詳情內的錯誤（下載、載入詳情），顯示在卡片內而非頁首
 
@@ -129,7 +130,7 @@ async function submitRestore() {
     <p v-if="loading && !rows.length" class="c-mute" role="status">{{ $t('admin.orgs.loading') }}</p>
     <p v-else-if="!rows.length && !err" class="c-center c-mute">{{ $t('admin.orgs.empty') }}</p>
     <article v-for="o in rows" :key="o.id" class="c-card" :data-org="o.id">
-      <div class="c-row"><strong class="c-grow">{{ o.display_name }}</strong><span v-if="o.pending_permits" class="c-badge pending">{{ $t('admin.orgs.pendingPermits', { n: o.pending_permits }) }}</span><span class="c-badge" :class="o.verification_status">{{ $t(`admin.orgs.status.${o.verification_status}`, o.verification_status) }}</span></div>
+      <div class="c-row"><strong class="c-grow">{{ o.display_name }}</strong><span v-if="o.pending_permits" class="c-badge pending">{{ $t('admin.orgs.pendingPermits', { n: o.pending_permits }) }}</span><span v-if="o.verification_status === 'pending' && o.submitted_at" class="c-badge" :class="isReviewOverdue(o.submitted_at, now) ? 'overdue' : 'pending'">{{ $t(isReviewOverdue(o.submitted_at, now) ? 'admin.orgs.overdue' : 'admin.orgs.waited', { n: workdaysWaited(o.submitted_at, now) }) }}</span><span class="c-badge" :class="o.verification_status">{{ $t(`admin.orgs.status.${o.verification_status}`, o.verification_status) }}</span></div>
       <div class="c-mute">{{ o.legal_name }} · {{ $t('admin.orgs.submittedAt') }} {{ fmtTime(o.submitted_at) }}</div>
       <button class="c-btn c-mt" @click="toggle(o)">{{ openId === o.id ? $t('admin.orgs.close') : $t('admin.orgs.view') }}</button>
 
