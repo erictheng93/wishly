@@ -81,3 +81,22 @@ describe('原生殼', () => {
     warn.mockRestore()
   })
 })
+
+const openUrl = vi.fn()
+vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: (url: string) => openUrl(url) }))
+
+it.each([false, true])('只開啟允許的外部連結（原生殼 %s）', async (native) => {
+  vi.stubGlobal('__NATIVE__', native)
+  const open = vi.fn()
+  vi.stubGlobal('window', { open })
+  openUrl.mockClear()
+  const { openExternal } = await load()
+  for (const url of ['http://shop.test/item', 'https://shop.test/item', 'mailto:a@example.test', 'sms:123', 'line://share']) {
+    await openExternal(url)
+    if (native) expect(openUrl).toHaveBeenCalledWith(url)
+    else expect(open).toHaveBeenCalledWith(url, '_blank', 'noopener,noreferrer')
+  }
+  for (const url of ['invalid', 'file:///foo', 'javascript:void(0)', 'line:invalid']) await openExternal(url)
+  expect(openUrl).toHaveBeenCalledTimes(native ? 5 : 0)
+  expect(open).toHaveBeenCalledTimes(native ? 0 : 5)
+})

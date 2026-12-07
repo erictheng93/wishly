@@ -1,12 +1,14 @@
 //! Endpoint validation and ownership of incoming upload objects.
 mod common;
 use axum::{
+    body::Body,
     extract::Request,
     http::StatusCode,
     routing::{get, put},
     Router,
 };
 use common::{call, ck, user, TestUser};
+use futures_util::StreamExt;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::mpsc;
@@ -19,15 +21,31 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 async fn presign_whitelists_size_type_purpose_and_binds_incoming_to_user(pool: PgPool) {
     let _serial = SERIAL.lock().await;
     let (seen, mut received) = mpsc::unbounded_channel();
+    let oversized_key = format!("items/{}.png", uuid::Uuid::new_v4());
+    let oversize_path = format!("/{}", oversized_key);
+    let deleted = seen.clone();
     let mock = Router::new()
         .route("/media", put(|| async { StatusCode::OK }))
         .route(
             "/media/{*key}",
             get(move |request: Request| {
                 let seen = seen.clone();
+                let oversize_path = oversize_path.clone();
                 async move {
+                    if request.uri().path().ends_with(&oversize_path) {
+                        let chunks = futures_util::stream::iter([vec![0; MAX_BYTES], vec![0]])
+                            .map(Ok::<_, std::io::Error>);
+                        return axum::response::Response::new(Body::from_stream(chunks));
+                    }
                     seen.send(request.uri().path().to_string()).unwrap();
-                    StatusCode::NOT_FOUND
+                    axum::response::IntoResponse::into_response(StatusCode::NOT_FOUND)
+                }
+            })
+            .delete(move |request: Request| {
+                let deleted = deleted.clone();
+                async move {
+                    deleted.send(request.uri().path().to_string()).unwrap();
+                    StatusCode::NO_CONTENT
                 }
             }),
         );
@@ -135,6 +153,24 @@ async fn presign_whitelists_size_type_purpose_and_binds_incoming_to_user(pool: P
             format!("/media/incoming/{bob}/{key}")
         );
     }
+    let response = call(
+        &pool,
+        "POST",
+        "/uploads/confirm",
+        &ck(&token),
+        Some(json!({"object_key": oversized_key})),
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        response.2.to_string().contains("檔案超過 5 MB"),
+        "{}",
+        response.2
+    );
+    assert_eq!(
+        received.try_recv().unwrap(),
+        format!("/media/incoming/{alice}/{oversized_key}")
+    );
     let used: i32 = sqlx::query_scalar("SELECT count FROM rate_limits WHERE key=$1")
         .bind(format!("presign:{alice}"))
         .fetch_one(&pool)

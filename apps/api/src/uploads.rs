@@ -35,32 +35,40 @@ fn avatar_source(provider: &str, raw: &str) -> Option<reqwest::Url> {
 }
 
 async fn avatar_bytes(client: &reqwest::Client, url: reqwest::Url) -> Result<Vec<u8>, String> {
-    let mut response = client
+    let response = client
         .get(url)
         .send()
         .await
         .map_err(|e| e.without_url().to_string())?
         .error_for_status()
         .map_err(|e| e.without_url().to_string())?;
-    if !response.status().is_success()
-        || response
-            .content_length()
-            .is_some_and(|n| n > MAX_BYTES as u64)
-    {
-        return Err("頭像回應不合法或超過 5 MB".into());
+    if !response.status().is_success() {
+        return Err("頭像回應不合法".into());
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
+    limited_image_bytes(response)
         .await
         .map_err(|e| e.without_url().to_string())?
+        .ok_or_else(|| "頭像超過 5 MB".into())
+}
+
+/// 超過大小限制時回傳 None；傳輸失敗時保留上游錯誤。
+async fn limited_image_bytes(
+    mut response: reqwest::Response,
+) -> Result<Option<Vec<u8>>, reqwest::Error> {
+    if response
+        .content_length()
+        .is_some_and(|n| n > MAX_BYTES as u64)
     {
-        if bytes.len() + chunk.len() > MAX_BYTES {
-            return Err("頭像超過 5 MB".into());
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if chunk.len() > MAX_BYTES - bytes.len() {
+            return Ok(None);
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(bytes)
+    Ok(Some(bytes))
 }
 
 /// 首次登入與舊外部 URL 的惰性轉存；圖片失敗不影響登入，保留預設頭像。
@@ -947,18 +955,17 @@ async fn confirm(
             "儲存服務暫時無法使用",
         ));
     }
-    if res.content_length().is_some_and(|l| l as usize > MAX_BYTES) {
+    let Some(bytes) = limited_image_bytes(res)
+        .await
+        .map_err(|_| AppError::problem(502, "UPSTREAM_ERROR", "儲存服務暫時無法使用"))?
+    else {
         let _ = s3_req("DELETE", &inc, None).await;
         return Err(AppError::invalid(
             "/object_key",
             "IMAGE_REJECTED",
             "檔案超過 5 MB",
         ));
-    }
-    let bytes = res
-        .bytes()
-        .await
-        .map_err(|_| AppError::problem(502, "UPSTREAM_ERROR", "儲存服務暫時無法使用"))?;
+    };
     let want_ext = r.object_key.rsplit('.').next().unwrap_or("");
     // 解碼是 CPU 密集：丟 blocking 池並以全域信號量限制同時解碼數，避免耗盡 worker / 記憶體
     let permit = DECODE_SLOTS

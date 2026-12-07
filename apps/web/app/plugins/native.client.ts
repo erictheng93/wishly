@@ -12,9 +12,10 @@ export default defineNuxtPlugin({
       const a = (e.target as Element | null)?.closest?.('a[target="_blank"]') as HTMLAnchorElement | null
       if (!a || !a.href || e.defaultPrevented) return
       e.preventDefault()
-      const u = new URL(a.href)
-      if (u.origin === location.origin) void router.push(u.pathname + u.search + u.hash)
-      else void openExternal(a.href)
+      let u: URL
+      try { u = new URL(a.href) } catch { return }
+      if (u.protocol === location.protocol && u.host === location.host) void router.push(u.pathname + u.search + u.hash)
+      else void openExternal(u.href).catch(() => console.warn('[native] external link failed'))
     })
   },
 })

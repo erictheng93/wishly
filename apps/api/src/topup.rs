@@ -129,7 +129,7 @@ fn url_encode(s: &str) -> String {
 fn check_mac(params: &[(String, String)], cfg: &Ecpay) -> String {
     let mut p: Vec<&(String, String)> = params
         .iter()
-        .filter(|(k, _)| k != "CheckMacValue")
+        .filter(|(k, _)| !k.eq_ignore_ascii_case("CheckMacValue"))
         .collect();
     p.sort_by_key(|(k, _)| k.to_lowercase());
     let body = p
@@ -485,13 +485,26 @@ fn verified_form(
 ) -> Result<Vec<(String, String)>, AppError> {
     let Form(params) =
         form.map_err(|_| AppError::problem(400, "BAD_REQUEST", "請求內容必須是表單"))?;
-    let given = param(&params, "CheckMacValue")
-        .unwrap_or_default()
-        .to_uppercase();
-    if !bool::from(given.as_bytes().ct_eq(check_mac(&params, cfg).as_bytes())) {
+    if !valid_mac(&params, cfg) {
         return Err(AppError::problem(401, "UNAUTHORIZED", "簽章錯誤"));
     }
     Ok(params)
+}
+
+fn valid_mac(params: &[(String, String)], cfg: &Ecpay) -> bool {
+    let mut signatures = params
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("CheckMacValue"));
+    let Some((_, given)) = signatures.next() else {
+        return false;
+    };
+    signatures.next().is_none()
+        && bool::from(
+            given
+                .to_ascii_uppercase()
+                .as_bytes()
+                .ct_eq(check_mac(params, cfg).as_bytes()),
+        )
 }
 
 fn param<'a>(params: &'a [(String, String)], k: &str) -> Option<&'a str> {
@@ -612,8 +625,7 @@ async fn confirm(
 ) -> Result<(), AppError> {
     let q = query_trade(cfg, trade_no).await?;
     let get = |k: &str| param(&q, k);
-    let given = get("CheckMacValue").unwrap_or_default().to_uppercase();
-    let sig_ok = bool::from(given.as_bytes().ct_eq(check_mac(&q, cfg).as_bytes()));
+    let sig_ok = valid_mac(&q, cfg);
     let paid = get("TradeStatus") == Some("1")
         && get("TradeAmt").and_then(|a| a.parse::<i64>().ok()) == Some(amount)
         && get("MerchantTradeNo") == Some(trade_no)

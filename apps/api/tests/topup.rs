@@ -139,7 +139,7 @@ fn trade_info_body(no: &str, status: &str, amount: i64, tn: &str, bad_sig: bool)
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
     let m = if bad_sig { "0".repeat(64) } else { mac(&p) };
-    p.push(("CheckMacValue".into(), m));
+    p.push(("checkmacvalue".into(), m));
     form_body(&p)
 }
 
@@ -644,6 +644,15 @@ async fn webhook_verifies_signature_amount_and_credits_once(pool: PgPool) {
     );
     assert_eq!(balance(&pool, u.id).await, 0);
 
+    let mut mixed = notice(&no, "1", 1000);
+    mixed.last_mut().unwrap().0 = "ChEcKmAcVaLuE".into();
+    let mut duplicate = mixed.clone();
+    duplicate.push(("CheckMacValue".into(), mixed.last().unwrap().1.clone()));
+    assert_eq!(
+        post_form(&pool, "ecpay", &duplicate).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
     // 金額不符（簽章正確）→ 不入帳、寫 audit_logs，仍為 pending
     let (s, _, body) = notify_raw(&pool, &no, 500).await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -660,7 +669,8 @@ async fn webhook_verifies_signature_amount_and_credits_once(pool: PgPool) {
     assert_eq!(mock().calls(&no), 0, "通知金額不符時不必（也不該）去查綠界");
 
     // 成功 → 純文字 1|OK 並入帳；重送冪等
-    let (s, h, body) = notify(&pool, &no, 1000).await;
+    mock().arm(&no, paid(1000));
+    let (s, h, body) = post_form(&pool, "ecpay", &mixed).await;
     assert_eq!((s, body.as_str()), (StatusCode::OK, "1|OK"));
     assert!(h
         .get("content-type")
