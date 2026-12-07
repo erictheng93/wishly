@@ -218,7 +218,7 @@ test('公益清單：主控台 / 編輯頁 / 組織頁 / 分享頁 / 探索頁�
         if (width >= 768) for (const row of await rows.all()) { // 動作連結（編輯 / 實收登記 / 公開頁）同一行
           const ys = await Promise.all((await row.locator('.oh-acts a').all()).map(async a => Math.round((await a.boundingBox())!.y)))
           expect(ys).toHaveLength(3)
-          expect(new Set(ys).size, `動作連結 y：${ys}`).toBe(1)
+          expect(Math.max(...ys) - Math.min(...ys), `動作連結 y：${ys}`).toBeLessThanOrEqual(2) // 次像素取整會差 1px
         }
       })
       await test.step(`編輯頁 @${width}`, async () => {
