@@ -44,8 +44,12 @@ export function nativeHeaders(): Record<string, string> {
 
 /** 外部網址／sms:／line: 等：原生殼交給系統處理，網頁版開新分頁 */
 export async function openExternal(url: string) {
-  if (__NATIVE__) { const { openUrl } = await import('@tauri-apps/plugin-opener'); return openUrl(url) }
-  window.open(url, '_blank', 'noopener')
+  let target: URL
+  try { target = new URL(url) } catch { return }
+  if (!['https:', 'http:', 'mailto:', 'sms:', 'line:'].includes(target.protocol)) return
+  if (target.protocol === 'line:' && !target.href.startsWith('line://')) return
+  if (__NATIVE__) { const { openUrl } = await import('@tauri-apps/plugin-opener'); return openUrl(target.href) }
+  window.open(target.href, '_blank', 'noopener,noreferrer')
 }
 
 /** 複製文字；失敗會丟出例外，由呼叫端 catch */
