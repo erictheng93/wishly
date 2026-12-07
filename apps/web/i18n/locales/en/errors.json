@@ -28,6 +28,7 @@
     "BUSY": "The system is busy. Please try again later.",
     "IMAGE_REMOVED": "This image has been removed. Please upload it again.",
     "CAPTCHA_REQUIRED": "Please complete human verification and try again.",
+    "SUPPORT_THREAD_LIMIT": "This request has reached its message or attachment limit.",
     "SUPPORT_OPEN_LIMIT": "You have too many unanswered support requests. Please wait for a reply before sending another.",
     "CAPTCHA_UNAVAILABLE": "The human verification service is temporarily unavailable. Please try again later.",
     "SURPRISE_LOCKED": "You can write a card once the surprise is revealed.",

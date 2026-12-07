@@ -1,10 +1,21 @@
 {
   "me": {
     "support": {
+      "leaveTicket": "Akhiri sesi permintaan",
+      "invalidLink": "Tautan akses ini tidak valid. Minta tautan baru di bawah.",
+      "linkSent": "Jika ID permintaan dan email cocok, kamu akan menerima tautan verifikasi lewat email.",
+      "sendLink": "Kirim tautan akses lewat email",
+      "ticketId": "ID permintaan",
+      "lookup": "Cari permintaan tamu",
+      "fileHint": "Lampiran opsional (PNG, JPEG, atau PDF, maksimal 1 MiB)",
+      "followUp": "Tambah pesan",
+      "download": "Unduh lampiran",
+      "requester": "Pengirim permintaan",
+      "conversation": "Lihat percakapan",
       "title": "Dukungan",
       "intro": "Ada masalah atau ingin mengajukan banding? Isi formulir di bawah dan kami akan membalas secepatnya.",
       "email": "Email kontak",
-      "emailHint": "Kami akan membalas ke alamat ini.",
+      "emailHint": "Gunakan email ini untuk memverifikasi akses ke permintaanmu.",
       "emailRequired": "Isi email kontak",
       "category": "Topik",
       "categories": {
@@ -21,7 +32,7 @@
       "submit": "Kirim",
       "submitting": "Mengirim…",
       "sent": "Permintaanmu sudah kami terima. Kami akan memberi tahu saat sudah dibalas.",
-      "sentGuest": "Permintaanmu sudah kami terima dan akan kami balas lewat email.",
+      "sentGuest": "Permintaan diterima. Simpan ID permintaan {id}. Masukkan ID ini di bawah untuk mendapatkan tautan percakapan.",
       "emailAlt": "Kamu juga bisa langsung mengirim email ke tim dukungan: ",
       "mine": "Permintaan dukunganku",
       "empty": "Belum ada permintaan dukungan.",

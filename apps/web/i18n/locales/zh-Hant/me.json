@@ -1,10 +1,21 @@
 {
   "me": {
     "support": {
+      "leaveTicket": "結束查詢",
+      "invalidLink": "驗證連結無效，請在下方重新申請。",
+      "linkSent": "若工單編號與信箱相符，你會收到驗證連結。",
+      "sendLink": "寄送驗證連結",
+      "ticketId": "工單編號",
+      "lookup": "查詢訪客工單",
+      "fileHint": "附件（選填，PNG、JPEG 或 PDF，上限 1 MiB）",
+      "followUp": "新增訊息",
+      "download": "下載附件",
+      "requester": "提問者",
+      "conversation": "查看對話",
       "title": "客服",
       "intro": "遇到問題或需要申訴，填寫下方表單，我們會盡快回覆。",
       "email": "聯絡 Email",
-      "emailHint": "我們會寄信到這個信箱回覆你。",
+      "emailHint": "查詢這筆工單時，會用這個信箱驗證身分。",
       "emailRequired": "請填寫聯絡 Email",
       "category": "問題類型",
       "categories": {
@@ -21,7 +32,7 @@
       "submit": "送出",
       "submitting": "送出中…",
       "sent": "已收到你的客服請求，回覆後會通知你。",
-      "sentGuest": "已收到你的客服請求，我們會以 Email 回覆。",
+      "sentGuest": "已收到你的客服請求。請保存工單編號 {id}，在下方查詢工單並取得對話連結。",
       "emailAlt": "也可以直接寫信給客服：",
       "mine": "我的客服請求",
       "empty": "還沒有客服請求。",

@@ -1,10 +1,21 @@
 {
   "me": {
     "support": {
+      "leaveTicket": "Kết thúc phiên tra cứu",
+      "invalidLink": "Liên kết truy cập không hợp lệ. Hãy yêu cầu liên kết mới bên dưới.",
+      "linkSent": "Nếu mã yêu cầu và email khớp, bạn sẽ nhận được liên kết xác minh qua email.",
+      "sendLink": "Gửi liên kết truy cập qua email",
+      "ticketId": "Mã yêu cầu",
+      "lookup": "Tra cứu yêu cầu của khách",
+      "fileHint": "Tệp đính kèm tùy chọn (PNG, JPEG hoặc PDF, tối đa 1 MiB)",
+      "followUp": "Thêm tin nhắn",
+      "download": "Tải tệp đính kèm",
+      "requester": "Người gửi yêu cầu",
+      "conversation": "Xem cuộc trò chuyện",
       "title": "Hỗ trợ",
       "intro": "Gặp sự cố hoặc muốn khiếu nại? Hãy điền biểu mẫu bên dưới, chúng tôi sẽ trả lời sớm nhất có thể.",
       "email": "Email liên hệ",
-      "emailHint": "Chúng tôi sẽ trả lời qua địa chỉ này.",
+      "emailHint": "Dùng email này để xác minh quyền truy cập yêu cầu.",
       "emailRequired": "Vui lòng nhập email liên hệ",
       "category": "Chủ đề",
       "categories": {
@@ -21,7 +32,7 @@
       "submit": "Gửi",
       "submitting": "Đang gửi…",
       "sent": "Chúng tôi đã nhận yêu cầu của bạn và sẽ thông báo khi có phản hồi.",
-      "sentGuest": "Chúng tôi đã nhận yêu cầu của bạn và sẽ trả lời qua email.",
+      "sentGuest": "Đã nhận yêu cầu. Hãy lưu mã yêu cầu {id} và nhập mã bên dưới để nhận liên kết đến cuộc trò chuyện.",
       "emailAlt": "Bạn cũng có thể gửi email trực tiếp cho bộ phận hỗ trợ: ",
       "mine": "Yêu cầu hỗ trợ của tôi",
       "empty": "Chưa có yêu cầu hỗ trợ nào.",

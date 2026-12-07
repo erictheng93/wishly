@@ -1,6 +1,8 @@
 {
   "admin": {
     "support": {
+      "unassigned": "Belum ditugaskan",
+      "assignee": "Ditugaskan kepada",
       "title": "Permintaan dukungan",
       "statusLabel": "Status",
       "status": {
@@ -29,7 +31,7 @@
       "mailto": "Balas lewat email",
       "action": "Balas dan selesaikan",
       "confirmMember": "Setelah dibalas, permintaan selesai dan anggota mendapat notifikasi di aplikasi.",
-      "confirmGuest": "Sistem tidak mengirim email untuk permintaan tanpa akun. Balas ke {email} dari kotak surat dukungan dulu, lalu catat penanganannya di sini dan selesaikan.",
+      "confirmGuest": "Setelah permintaan ditutup, tamu dapat membaca balasan terakhir ini dengan memverifikasi akses melalui {email}.",
       "replyLabel": "Isi balasan",
       "done": "Selesai",
       "stale": "Permintaan ini sudah ditangani orang lain. Daftar sudah diperbarui.",
