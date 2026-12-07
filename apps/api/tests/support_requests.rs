@@ -950,13 +950,33 @@ async fn concurrent_followups_respect_file_and_message_limits(pool: PgPool) {
         FROM generate_series(1,198) AS n")
         .bind(id).bind(wishly_api::sealed::seal(b"test")).execute(&pool).await.unwrap();
     let body = Some(json!({"body":"補充","attachment":{"name":"a.pdf","data":"JVBERi0xLjQK"}}));
-    let (left, right) = tokio::join!(
+    // 先握住工單列鎖，讓兩個請求確定重疊：沒有 FOR UPDATE 時兩者都會先數完再寫入
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM support_requests WHERE id=$1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let release = async {
+        wait_until("two follow-ups blocked on the ticket row", || async {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'")
+                .fetch_one(&pool).await.unwrap() >= 2
+        })
+        .await;
+        gate.commit().await.unwrap();
+    };
+    let (left, right, _) = tokio::join!(
         call_app(&app, "POST", &path, &headers, body.clone()),
         call_app(&app, "POST", &path, &headers, body),
+        release,
     );
     let mut codes = [left.0, right.0];
     codes.sort();
-    assert_eq!(codes, [StatusCode::CREATED, StatusCode::CONFLICT]);
+    assert_eq!(
+        codes,
+        [StatusCode::CREATED, StatusCode::CONFLICT],
+        "並行追問不可超過附件上限"
+    );
     for expected in [StatusCode::CREATED, StatusCode::CONFLICT] {
         assert_eq!(
             call_app(
@@ -1006,4 +1026,55 @@ async fn guest_closing_reply_requires_explicit_sharing(pool: PgPool) {
                 .unwrap();
         assert_eq!(shared, share.unwrap_or(false));
     }
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn assignment_waits_on_ticket_lock_then_sees_close(pool: PgPool) {
+    let owner = user(&pool, "owner").await;
+    let agent = staff(&pool, "agent").await;
+    let (_, _, ticket) = create(&pool, &owner.token, req("other", "指派與結案")).await;
+    let id = Uuid::parse_str(ticket["id"].as_str().unwrap()).unwrap();
+    let app = test_app(&pool);
+    // 結案在另一個交易內先拿到工單列鎖；指派要等它提交後才看得到已結案
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE support_requests SET status='closed', reply='已處理', handled_at=now() WHERE id=$1",
+    )
+    .bind(id)
+    .execute(&mut *gate)
+    .await
+    .unwrap();
+    let release = async {
+        wait_until("assignment blocked on the ticket row", || async {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'")
+                .fetch_one(&pool).await.unwrap() >= 1
+        })
+        .await;
+        gate.commit().await.unwrap();
+    };
+    let (path, headers) = (
+        format!("/admin/support-requests/{id}/assignment"),
+        ck(&agent.token),
+    );
+    let (assigned, _) = tokio::join!(
+        call_app(
+            &app,
+            "PATCH",
+            &path,
+            &headers,
+            Some(json!({"assignee_id":agent.id})),
+        ),
+        release,
+    );
+    let assignee: Option<Uuid> =
+        sqlx::query_scalar("SELECT assignee_id FROM support_requests WHERE id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        assigned.0 == StatusCode::CONFLICT && assignee.is_none(),
+        "已結案的工單不可再指派: {} {assignee:?}",
+        assigned.0
+    );
 }

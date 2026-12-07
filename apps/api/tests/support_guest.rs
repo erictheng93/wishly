@@ -99,6 +99,11 @@ async fn email_proof_and_session_are_scoped_and_expire(pool: PgPool) {
         StatusCode::NOT_FOUND
     );
     assert_eq!(exchange(&pool, other, proof).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        exchange(&pool, id, "wrong-proof").await.0,
+        StatusCode::NOT_FOUND,
+        "錯誤的驗證碼不可換到工作階段"
+    );
     let (first, second) = tokio::join!(exchange(&pool, id, proof), exchange(&pool, id, proof));
     let (used, replay) = if first.0 == StatusCode::OK {
         (first, second)
@@ -106,7 +111,7 @@ async fn email_proof_and_session_are_scoped_and_expire(pool: PgPool) {
         (second, first)
     };
     assert_eq!(used.0, StatusCode::OK);
-    assert_eq!(replay.0, StatusCode::NOT_FOUND);
+    assert_eq!(replay.0, StatusCode::NOT_FOUND, "驗證連結只能使用一次");
     let headers = [(
         "x-support-token",
         used.2["token"].as_str().unwrap().to_owned(),
@@ -180,10 +185,15 @@ async fn email_proof_and_session_are_scoped_and_expire(pool: PgPool) {
     );
     sqlx::query("UPDATE support_requests SET guest_session_until=now(), guest_proof_hash=$2, guest_proof_until=now() WHERE id=$1")
         .bind(id).bind(wishly_api::session::hash_token(proof)).execute(&pool).await.unwrap();
-    assert_eq!(exchange(&pool, id, proof).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        exchange(&pool, id, proof).await.0,
+        StatusCode::NOT_FOUND,
+        "過期的驗證連結不可使用"
+    );
     assert_eq!(
         call(&pool, "GET", &path, &headers, None).await.0,
-        StatusCode::NOT_FOUND
+        StatusCode::NOT_FOUND,
+        "過期的工作階段不可使用"
     );
 }
 
