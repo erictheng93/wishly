@@ -1,6 +1,4 @@
-//! 客服工單（#92；與「支持品項」的 support.rs 無關）。會員走 `/me/support-requests`，未登入（含被停權而無法登入者）
-//! 走 `/public/support-requests`（不讀 cookie、Turnstile、只收 Email）。營運單次回覆即結案（`/admin/support-requests`）。
-//! 會員工單結案發 `support.replied`（站內）；匿名工單的 Email 未經驗證，系統不寄信，營運用客服信箱自行回覆。
+//! 客服工單：建立請求、營運佇列與結案。往返訊息、附件及指派由 support_thread 處理。
 use crate::{
     admin::{audit, page, Staff, SUPPORT},
     error::AppError,
@@ -21,6 +19,8 @@ use uuid::Uuid;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(crate::support_guest::routes())
+        .merge(crate::support_thread::routes())
         .route("/me/support-requests", get(mine).post(create))
         .route("/public/support-requests", post(create_public))
         .route("/admin/support-requests", get(list))
@@ -57,15 +57,15 @@ fn open_limit() -> AppError {
 // 收件人：未停權、未刪除且有 support 或 admin 角色。防洪：他已有一則未讀的 `support.new` 就不再新增——
 // 未讀＝已進站內未讀（inbox_at 有值、read_at 空），或還在 outbox 等 worker 寫站內（pending）；已取消從未進站內的不算。
 // 併發送出時 NOT EXISTS 看不到彼此，偶爾多一則，可接受。
-const NOTIFY_STAFF: &str = "n AS (INSERT INTO notifications (user_id, channel, kind, payload)
+pub(crate) const NOTIFY_STAFF: &str = "INSERT INTO notifications (user_id, channel, kind, payload)
     SELECT u.id, 'email'::notification_channel, 'support.new', '{}'::jsonb FROM users u
-     WHERE EXISTS (SELECT 1 FROM r) AND u.staff_roles && '{admin,support}'::text[]
+     WHERE u.staff_roles && '{admin,support}'::text[]
        AND u.blocked_at IS NULL AND u.deleted_at IS NULL
        AND NOT EXISTS (SELECT 1 FROM notifications o WHERE o.user_id = u.id AND o.kind = 'support.new' AND o.read_at IS NULL
-                         AND (o.inbox_at IS NOT NULL OR o.status = 'pending')))";
+                         AND (o.inbox_at IS NOT NULL OR o.status = 'pending'))";
 
 // 使用者看得到的欄位：不含 handled_by（不洩漏營運身分）
-const MINE: &str = "jsonb_build_object('id', id, 'category', category, 'body', body, 'wishlist_id', wishlist_id, 'topup_id', topup_id,
+pub(crate) const MINE: &str = "jsonb_build_object('id', id, 'category', category, 'body', body, 'wishlist_id', wishlist_id, 'topup_id', topup_id,
     'status', status, 'reply', reply, 'handled_at', handled_at, 'created_at', created_at)";
 
 #[derive(Deserialize)]
@@ -104,7 +104,7 @@ async fn create(
         "WITH r AS (INSERT INTO support_requests (user_id, category, body, wishlist_id, topup_id)
          SELECT $1, $2, $3, $4, $5
           WHERE (SELECT count(*) FROM support_requests WHERE user_id = $1 AND status = 'open') < $6
-         RETURNING *), {NOTIFY_STAFF}
+         RETURNING *), n AS ({NOTIFY_STAFF} AND EXISTS (SELECT 1 FROM r))
          SELECT {MINE} FROM r"
     )))
     .bind(u.id)
@@ -144,7 +144,7 @@ async fn create_public(
     parts: Parts,
     Json(b): Json<NewPublicRequest>,
 ) -> Result<Response, AppError> {
-    let email = crate::auth::norm_email(&b.email)?;
+    let email = crate::support_guest::contact_email(&b.email)?;
     let body = validate(&b.category, &b.body)?;
     let ip = crate::config::client_ip(&parts, crate::config::get());
     ratelimit::check_pool(&st.pool, &format!("support_ip:{ip}"), 30, 3600).await?;
@@ -154,7 +154,7 @@ async fn create_public(
         "WITH r AS (INSERT INTO support_requests (contact_email, category, body)
          SELECT $1, $2, $3
           WHERE (SELECT count(*) FROM support_requests WHERE contact_email = $1 AND status = 'open') < $4
-         RETURNING id), {NOTIFY_STAFF}
+         RETURNING id), n AS ({NOTIFY_STAFF} AND EXISTS (SELECT 1 FROM r))
          SELECT id FROM r"
     )))
     .bind(&email)
@@ -179,10 +179,11 @@ const ADMIN_SQL: &str = "SELECT r.id, jsonb_build_object('id', r.id, 'kind', CAS
     'contact_email', r.contact_email, 'category', r.category, 'body', r.body, 'wishlist_id', r.wishlist_id, 'topup_id', r.topup_id,
     'wishlist', CASE WHEN w.id IS NULL THEN NULL ELSE jsonb_build_object('id', w.id, 'title', w.title, 'slug', w.slug::text, 'moderation_status', w.moderation_status, 'deleted_at', w.deleted_at) END,
     'topup', CASE WHEN t.id IS NULL THEN NULL ELSE jsonb_build_object('id', t.id, 'merchant_trade_no', t.merchant_trade_no, 'status', t.status, 'user_id', tw.user_id) END,
-    'status', r.status, 'reply', r.reply, 'handled_at', r.handled_at,
+    'assignee_id', r.assignee_id, 'assignee_name', assignee.display_name, 'status', r.status, 'reply', r.reply, 'handled_at', r.handled_at,
     'handled_by', CASE WHEN h.id IS NULL THEN NULL ELSE jsonb_build_object('id', h.id, 'display_name', h.display_name) END,
     'created_at', r.created_at)
   FROM support_requests r LEFT JOIN users u ON u.id = r.user_id LEFT JOIN users h ON h.id = r.handled_by
+  LEFT JOIN users assignee ON assignee.id = r.assignee_id
   LEFT JOIN point_wallets pw ON pw.user_id = r.user_id
   LEFT JOIN wishlists w ON w.id = r.wishlist_id
   LEFT JOIN topups t ON t.id = r.topup_id LEFT JOIN point_wallets tw ON tw.id = t.wallet_id";
@@ -230,6 +231,9 @@ async fn list(
 #[serde(deny_unknown_fields)]
 struct Reply {
     reply: String,
+    // Older consoles recorded guest notes privately; publishing requires explicit consent.
+    #[serde(default)]
+    share_reply: bool,
 }
 
 async fn reply(
@@ -243,12 +247,13 @@ async fn reply(
     let mut tx = st.pool.begin().await?;
     // 條件式 UPDATE：並行回覆只有一個成功，另一個看到已結案回 409
     let done: Option<Option<Uuid>> = sqlx::query_scalar(
-        "UPDATE support_requests SET status = 'closed', reply = $2, handled_by = $3, handled_at = now()
+        "UPDATE support_requests SET status = 'closed', reply_shared = $4, reply = $2, handled_by = $3, handled_at = now()
           WHERE id = $1 AND status = 'open' RETURNING user_id",
     )
     .bind(id)
     .bind(&text)
     .bind(sid)
+    .bind(b.share_reply)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(user_id) = done else {

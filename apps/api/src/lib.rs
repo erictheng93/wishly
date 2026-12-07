@@ -49,7 +49,9 @@ pub mod session;
 pub mod share_views;
 pub mod staff_db;
 pub mod support;
+mod support_guest;
 pub mod support_requests;
+mod support_thread;
 pub mod topup;
 pub mod uploads;
 pub mod user_addresses;
@@ -275,6 +277,7 @@ fn cors() -> tower_http::cors::CorsLayer {
             header::AUTHORIZATION,
             HeaderName::from_static("x-native-client"),
             HeaderName::from_static("x-guest-token"),
+            HeaderName::from_static("x-support-token"),
             HeaderName::from_static("idempotency-key"),
         ])
         // 預檢結果讓瀏覽器快取 2 小時（Chrome 上限），否則帶自訂標頭 / JSON 的請求每次多一個 OPTIONS
