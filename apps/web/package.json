@@ -48,6 +48,7 @@
   },
   "overrides": {
     "undici@7.29.1": "7.30.1",
+    "tar": "^8.0.2",
     "archiver@8.0.0": {
       "readdir-glob": "4.0.0"
     }
