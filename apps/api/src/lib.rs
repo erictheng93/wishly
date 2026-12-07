@@ -353,6 +353,8 @@ async fn read_only(
                 | "/api/v1/auth/login"
                 | "/api/v1/auth/otp/request"
                 | "/api/v1/auth/otp/verify"
+                | "/api/v1/public/support-requests/access"
+                | "/api/v1/public/support-requests/access/exchange"
                 | "/api/v1/unsubscribe"
         );
     if !safe {

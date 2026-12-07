@@ -291,6 +291,18 @@ async fn assign(
     Json(input): Json<Assignment>,
 ) -> Result<Json<Value>> {
     let mut tx = crate::begin_contended(&st.pool).await?;
+    // 與 users 的取消指派 trigger 同鎖序：先鎖承辦人，再鎖工單。
+    let eligible = if let Some(uid) = input.assignee_id {
+        sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(format!(
+            "SELECT id FROM users WHERE id=$1 AND {ELIGIBLE} FOR SHARE"
+        )))
+        .bind(uid)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some()
+    } else {
+        true
+    };
     let (status, before): (String, Option<Uuid>) =
         sqlx::query_as("SELECT status,assignee_id FROM support_requests WHERE id=$1 FOR UPDATE")
             .bind(id)
@@ -300,16 +312,12 @@ async fn assign(
     if status != "open" {
         return Err(closed());
     }
-    if let Some(uid) = input.assignee_id {
-        sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(format!(
-            "SELECT id FROM users WHERE id=$1 AND {ELIGIBLE} FOR SHARE"
-        )))
-        .bind(uid)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| {
-            AppError::invalid("/assignee_id", "INVALID", "請選擇可處理客服工單的營運人員")
-        })?;
+    if !eligible {
+        return Err(AppError::invalid(
+            "/assignee_id",
+            "INVALID",
+            "請選擇可處理客服工單的營運人員",
+        ));
     }
     sqlx::query("UPDATE support_requests SET assignee_id=$2 WHERE id=$1")
         .bind(id)

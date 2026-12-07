@@ -764,7 +764,7 @@ async fn member_conversation_attachment_and_close(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../db/migrations")]
-async fn invalid_attachment_leaves_no_message(pool: PgPool) {
+async fn attachment_size_boundary_and_invalid_content(pool: PgPool) {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let owner = user(&pool, "owner").await;
     let (_, _, ticket) = create(&pool, &owner.token, req("other", "附件")).await;
@@ -778,7 +778,7 @@ async fn invalid_attachment_leaves_no_message(pool: PgPool) {
     for attachment in [
         json!({"name": "note.pdf", "data": "!"}),
         json!({"name": "note.png", "data": STANDARD.encode("plaintext")}),
-        json!({"name": "large.pdf", "data": STANDARD.encode(oversized)}),
+        json!({"name": "large.pdf", "data": STANDARD.encode(&oversized)}),
     ] {
         let (st, _, _) = call_app(
             &app,
@@ -799,6 +799,24 @@ async fn invalid_attachment_leaves_no_message(pool: PgPool) {
     let (st, _, v) = call_app(&app, "GET", &path, &ck(&owner.token), None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(v["data"], json!([]));
+    oversized.pop();
+    let data = STANDARD.encode(oversized);
+    let (status, _, message) = call_app(
+        &app,
+        "POST",
+        &path,
+        &ck(&owner.token),
+        Some(json!({"body":"剛好 1 MiB","attachment":{"name":"limit.pdf","data":data}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{message}");
+    let download = format!("{path}/{}/attachment", message["id"].as_str().unwrap());
+    let (status, _, file) = call_app(&app, "GET", &download, &ck(&owner.token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        file["data"].as_str() == Some(data.as_str()),
+        "download must match the original attachment"
+    );
 }
 
 #[sqlx::test(migrations = "../../db/migrations")]
@@ -864,6 +882,40 @@ async fn assignment_requires_support_and_an_active_eligible_assignee(pool: PgPoo
         call_app(&app, "GET", "/me/support-requests", &ck(&owner.token), None).await;
     assert_eq!(st, StatusCode::OK);
     assert!(list["data"][0].get("assignee_id").is_none());
+    for change in [
+        "UPDATE users SET staff_roles = '{finance}' WHERE id = $1",
+        "UPDATE users SET blocked_at = now() WHERE id = $1",
+        "UPDATE users SET deleted_at = now(), display_name = '已刪除' WHERE id = $1",
+    ] {
+        sqlx::query(
+            "UPDATE users SET staff_roles = '{admin,support}', blocked_at = NULL WHERE id = $1",
+        )
+        .bind(admin.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            call_app(&app, "PATCH", &path, &headers, assignment(Some(admin.id)))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        set_roles(&pool, admin.id, &["admin"]).await;
+        let list = call_app(&app, "GET", "/admin/support-requests", &headers, None)
+            .await
+            .2;
+        assert_eq!(list["data"][0]["assignee_id"], json!(admin.id));
+        sqlx::query(change)
+            .bind(admin.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let list = call_app(&app, "GET", "/admin/support-requests", &headers, None)
+            .await
+            .2;
+        assert_eq!(list["data"][0]["assignee_id"], Value::Null);
+        assert_eq!(list["data"][0]["assignee_name"], Value::Null);
+    }
     let ticket_path = path.strip_suffix("/assignment").unwrap();
     assert_eq!(
         call_app(
@@ -878,7 +930,7 @@ async fn assignment_requires_support_and_an_active_eligible_assignee(pool: PgPoo
         StatusCode::OK
     );
     assert_eq!(
-        call_app(&app, "PATCH", &path, &headers, assignment(Some(admin.id)))
+        call_app(&app, "PATCH", &path, &headers, assignment(Some(support.id)))
             .await
             .0,
         StatusCode::CONFLICT

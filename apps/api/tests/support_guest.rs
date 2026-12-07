@@ -70,6 +70,10 @@ async fn email_proof_and_session_are_scoped_and_expire(pool: PgPool) {
     );
     let path = format!("/public/support-requests/{id}");
     let foreign = format!("/public/support-requests/{other}");
+    sqlx::query("UPDATE system_flags SET value = 'true' WHERE key = 'read_only'")
+        .execute(&pool)
+        .await
+        .unwrap();
     for (target, email) in [
         (id, "wrong@example.com"),
         (Uuid::new_v4(), "guest@example.com"),
@@ -115,6 +119,17 @@ async fn email_proof_and_session_are_scoped_and_expire(pool: PgPool) {
     let foreign_messages = format!("{foreign}/messages");
     let body =
         Some(json!({"body":"a follow-up","attachment":{"name":"note.pdf","data":"JVBERi0="}}));
+    assert_eq!(
+        call(&pool, "GET", &path, &headers, None).await.0,
+        StatusCode::OK
+    );
+    let blocked = call(&pool, "POST", &messages, &headers, body.clone()).await;
+    assert_eq!(blocked.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(blocked.2["code"], "READ_ONLY_MODE");
+    sqlx::query("UPDATE system_flags SET value = 'false' WHERE key = 'read_only'")
+        .execute(&pool)
+        .await
+        .unwrap();
     let (status, _, message) = call(&pool, "POST", &messages, &headers, body.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{message}");
     let (_, _, thread) = call(&pool, "GET", &messages, &headers, None).await;
