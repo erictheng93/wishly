@@ -1,6 +1,8 @@
 {
   "admin": {
     "support": {
+      "unassigned": "Unassigned",
+      "assignee": "Assigned to",
       "title": "Support requests",
       "statusLabel": "Status",
       "status": {
@@ -29,7 +31,7 @@
       "mailto": "Reply by email",
       "action": "Reply and close",
       "confirmMember": "Replying closes the request. The member gets an in-app notification.",
-      "confirmGuest": "The system does not email signed-out requests. Reply to {email} from the support mailbox first, then record what you did here and close it.",
+      "confirmGuest": "Closing shares this final reply with the guest when they verify access using {email}.",
       "replyLabel": "Reply",
       "done": "Closed",
       "stale": "Someone else already handled this request. The list has been refreshed.",

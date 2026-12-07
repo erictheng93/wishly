@@ -1,6 +1,8 @@
 {
   "admin": {
     "support": {
+      "unassigned": "Chưa phân công",
+      "assignee": "Người phụ trách",
       "title": "Yêu cầu hỗ trợ",
       "statusLabel": "Trạng thái",
       "status": {
@@ -29,7 +31,7 @@
       "mailto": "Trả lời qua email",
       "action": "Trả lời và đóng",
       "confirmMember": "Sau khi trả lời, yêu cầu sẽ được đóng và thành viên nhận thông báo trong ứng dụng.",
-      "confirmGuest": "Hệ thống không gửi email cho yêu cầu chưa đăng nhập. Hãy trả lời {email} từ hộp thư hỗ trợ trước, sau đó ghi lại cách xử lý tại đây và đóng yêu cầu.",
+      "confirmGuest": "Sau khi đóng yêu cầu, khách có thể xác minh qua {email} để đọc phản hồi cuối cùng này.",
       "replyLabel": "Nội dung trả lời",
       "done": "Đã đóng",
       "stale": "Yêu cầu này đã được người khác xử lý. Danh sách đã được cập nhật.",

@@ -28,6 +28,7 @@
     "BUSY": "系统忙碌，请稍后再试",
     "IMAGE_REMOVED": "图片已移除，请重新上传",
     "CAPTCHA_REQUIRED": "请先完成人机验证后再试",
+    "SUPPORT_THREAD_LIMIT": "工单已达消息或附件数量上限",
     "SUPPORT_OPEN_LIMIT": "尚未回复的客服请求太多，请等待回复后再提交",
     "CAPTCHA_UNAVAILABLE": "人机验证服务暂时无法使用，请稍后再试",
     "SURPRISE_LOCKED": "惊喜解锁后才能写谢卡。",

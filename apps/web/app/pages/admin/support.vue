@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import '~/assets/console.css' // 後台台帳／KPI 樣式（.c-admin、.k-）
 // 客服工單（#92）：所有營運角色可讀；回覆並結案限 support（admin 一律可）。
-// 會員工單結案會發站內通知；未登入工單系統不寄信，營運先用客服信箱回信，這裡只記處理內容
 definePageMeta({ middleware: 'staff' })
 const { t } = useI18n()
 useHead({ title: () => t('admin.support.title') })
@@ -29,9 +28,30 @@ async function load(more = false) {
   } catch (e) { err.value = errMsg(e) } finally { loading.value = false }
 }
 watch(status, () => load())
-onMounted(() => load())
+const assignees = ref<{ id: string, display_name: string }[]>([])
+const assigning = ref(''), assignmentError = ref('')
+async function loadAssignees() {
+  assignmentError.value = ''
+  try { assignees.value = (await api('/admin/support-requests/assignees')).data }
+  catch (e) { assignmentError.value = errMsg(e) }
+}
+onMounted(() => {
+  if (canReply.value) loadAssignees()
+  load()
+})
+async function assign(r: any, event: Event) {
+  const select = event.target as HTMLSelectElement
+  assigning.value = r.id
+  err.value = ''
+  try {
+    const updated = await api(`/admin/support-requests/${r.id}/assignment`, { method: 'PATCH', body: { assignee_id: select.value || null } })
+    r.assignee_id = updated.assignee_id
+    r.assignee_name = assignees.value.find(a => a.id === updated.assignee_id)?.display_name ?? null
+  } catch (e) { select.value = r.assignee_id ?? ''; err.value = errMsg(e) }
+  finally { assigning.value = '' }
+}
 
-const mailto = (r: any) => `mailto:${r.contact_email}?subject=${encodeURIComponent(t('common.supportSubject'))}`
+const mailto = (r: any) => `mailto:${r.contact_email}?subject=${encodeURIComponent(t('common.supportSubject') + ' · ' + r.id)}`
 const act = ref<any>(null), reply = ref(''), busy = ref(false), aerr = ref('')
 function open(r: any) { act.value = r; reply.value = ''; aerr.value = '' }
 async function submit() {
@@ -39,7 +59,7 @@ async function submit() {
   if (!row || !reply.value.trim()) return
   busy.value = true; aerr.value = ''
   try {
-    const r = await api(`/admin/support-requests/${row.id}`, { method: 'PATCH', body: { reply: reply.value.trim() } })
+    const r = await api(`/admin/support-requests/${row.id}`, { method: 'PATCH', body: { reply: reply.value.trim(), ...(row.kind === 'guest' ? { share_reply: true } : {}) } })
     Object.assign(row, r)
     msg.value = t('admin.support.done'); act.value = null
   } catch (e: any) {
@@ -57,6 +77,7 @@ async function submit() {
       </select>
     </label>
     <p v-if="err" class="c-err" role="alert">{{ err }} <button class="c-btn" @click="load()">{{ $t('admin.support.retry') }}</button></p>
+    <p v-if="assignmentError" class="c-err" role="alert">{{ assignmentError }} <button class="c-btn" @click="loadAssignees">{{ $t('admin.support.retry') }}</button></p>
     <p v-if="msg" class="c-ok" role="status">{{ msg }}</p>
     <p v-if="loading && !rows.length" class="c-mute" role="status">{{ $t('admin.support.loading') }}</p>
     <p v-else-if="!rows.length && !err" class="c-center c-mute">{{ $t('admin.support.empty') }}</p>
@@ -78,7 +99,18 @@ async function submit() {
       </template>
       <a v-else :href="mailto(r)" class="c-btn small c-mt" data-testid="mailto"><UiIcon name="mail" />{{ $t('admin.support.mailto') }}</a>
       <p class="sp-text">{{ r.body }}</p>
+      <SupportThread :endpoint="`/admin/support-requests/${r.id}/messages`" :writable="canReply && r.status === 'open'" />
+      <label v-if="canReply && r.status === 'open'" class="c-field">
+        <span>{{ $t('admin.support.assignee') }}</span>
+        <select :value="r.assignee_id ?? ''" :disabled="!!assigning || !!assignmentError" @change="assign(r, $event)">
+          <option value="">{{ $t('admin.support.unassigned') }}</option>
+          <option v-if="r.assignee_id && !assignees.some(a => a.id === r.assignee_id)" :value="r.assignee_id">{{ r.assignee_name ?? r.assignee_id }}</option>
+          <option v-for="a in assignees" :key="a.id" :value="a.id">{{ a.display_name }}</option>
+        </select>
+      </label>
       <dl class="c-dl">
+        <template v-if="r.kind === 'guest'"><dt>{{ $t('me.support.ticketId') }}</dt><dd class="admin-id">{{ r.id }}</dd></template>
+        <template v-if="!canReply || r.status !== 'open'"><dt>{{ $t('admin.support.assignee') }}</dt><dd>{{ r.assignee_name ?? r.assignee_id ?? $t('admin.support.unassigned') }}</dd></template>
         <dt>{{ $t('admin.support.createdAt') }}</dt><dd>{{ fmtTime(r.created_at) }}</dd>
         <template v-if="r.wishlist">
           <dt>{{ $t('admin.support.wishlist') }}</dt>

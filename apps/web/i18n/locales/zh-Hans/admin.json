@@ -1,6 +1,8 @@
 {
   "admin": {
     "support": {
+      "unassigned": "尚未分配",
+      "assignee": "分配给",
       "title": "客服工单",
       "statusLabel": "状态",
       "status": {
@@ -29,7 +31,7 @@
       "mailto": "用 Email 回复",
       "action": "回复并结案",
       "confirmMember": "回复后工单即结案，会员会在站内收到通知。",
-      "confirmGuest": "未登录工单系统不会发送邮件。请先用客服邮箱回信给 {email}，再在这里记下处理内容并结案。",
+      "confirmGuest": "结案后，访客可通过 {email} 验证身份并查看这条最终回复。",
       "replyLabel": "回复内容",
       "done": "已结案",
       "stale": "这笔工单已被其他人处理，列表已更新。",

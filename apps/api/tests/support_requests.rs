@@ -603,3 +603,478 @@ async fn admin_list_context(pool: PgPool) {
         .unwrap();
     assert!(!v.to_string().contains(&email));
 }
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn member_conversation_attachment_and_close(pool: PgPool) {
+    let owner = user(&pool, "owner").await;
+    let stranger = user(&pool, "stranger").await;
+    let agent = staff(&pool, "agent").await;
+    let finance = staff(&pool, "finance").await;
+    set_roles(&pool, agent.id, &["support"]).await;
+    set_roles(&pool, finance.id, &["finance"]).await;
+    let (st, _, ticket) = create(&pool, &owner.token, req("wallet", "初始內容")).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let (_, _, second) = create(&pool, &owner.token, req("other", "第二張")).await;
+    let id = ticket["id"].as_str().unwrap();
+    let member = format!("/me/support-requests/{id}/messages");
+    let case = format!("/admin/support-requests/{id}");
+    let admin = format!("{case}/messages");
+    let app = test_app(&pool);
+    let owner_headers = ck(&owner.token);
+    let agent_headers = ck(&agent.token);
+    let stranger_headers = ck(&stranger.token);
+    let finance_headers = ck(&finance.token);
+    let text = Some(json!({"body": "請補充時間"}));
+    for (method, route, headers, body, expected) in [
+        (
+            "GET",
+            &member,
+            &stranger_headers,
+            None,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "POST",
+            &member,
+            &stranger_headers,
+            text.clone(),
+            StatusCode::NOT_FOUND,
+        ),
+        ("GET", &admin, &owner_headers, None, StatusCode::FORBIDDEN),
+        (
+            "POST",
+            &admin,
+            &finance_headers,
+            text.clone(),
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        assert_eq!(
+            call_app(&app, method, route, headers, body).await.0,
+            expected
+        );
+    }
+    let (st, _, v) = call_app(&app, "POST", &admin, &agent_headers, text.clone()).await;
+    assert_eq!(st, StatusCode::CREATED, "{v}");
+    let payloads: Vec<Value> = sqlx::query_scalar(
+        "SELECT payload FROM notifications WHERE kind = 'support.replied' AND user_id = $1",
+    )
+    .bind(owner.id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(payloads, [json!({})]);
+    wishly_api::notify::tick_at(&pool, common::noon())
+        .await
+        .unwrap();
+    let (st, _, _) = call_app(
+        &app,
+        "POST",
+        "/me/notifications/read-all",
+        &agent_headers,
+        None,
+    )
+    .await;
+    assert!(st.is_success());
+
+    let attachment = json!({"name":"receipt.png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="});
+    let response = Some(json!({"body":"昨天","attachment":attachment}));
+    let (st, _, v) = call_app(&app, "POST", &member, &owner_headers, response).await;
+    assert_eq!(st, StatusCode::CREATED, "{v}");
+    assert_eq!(support_new(&pool, agent.id).await, 2);
+
+    let (st, _, timeline) = call_app(&app, "GET", &member, &owner_headers, None).await;
+    assert_eq!(st, StatusCode::OK);
+    let rows = timeline["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, (side, body, attached)) in rows
+        .iter()
+        .zip([("staff", "請補充時間", false), ("requester", "昨天", true)])
+    {
+        assert_eq!(row["side"], side);
+        assert_eq!(row["body"], body);
+        assert_eq!(row["attachment"], attached);
+        assert!(row["created_at"].is_string());
+        assert!(row.get("assignee_id").is_none() && row.get("author_id").is_none());
+    }
+    let (st, _, staff_view) = call_app(&app, "GET", &admin, &finance_headers, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(staff_view["data"].as_array().unwrap().len(), 2);
+    let message = rows[1]["id"].as_str().unwrap();
+    let encrypted: Vec<u8> =
+        sqlx::query_scalar("SELECT attachment_data FROM support_messages WHERE id=$1")
+            .bind(Uuid::parse_str(message).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let plaintext = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        attachment["data"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert!(!encrypted
+        .windows(plaintext.len())
+        .any(|part| part == plaintext));
+    let file = format!("{member}/{message}/attachment");
+    for (path, headers) in [
+        (&file, &owner_headers),
+        (&format!("{admin}/{message}/attachment"), &finance_headers),
+    ] {
+        let (st, _, download) = call_app(&app, "GET", path, headers, None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(download["name"], attachment["name"]);
+        assert_eq!(download["data"], attachment["data"]);
+    }
+    let other_id = second["id"].as_str().unwrap();
+    for (path, headers) in [
+        (file.clone(), &stranger_headers),
+        (file.replace(id, other_id), &owner_headers),
+        (
+            format!("/admin/support-requests/{other_id}/messages/{message}/attachment"),
+            &agent_headers,
+        ),
+    ] {
+        assert_eq!(
+            call_app(&app, "GET", &path, headers, None).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    let (st, _, _) = call_app(
+        &app,
+        "PATCH",
+        &case,
+        &agent_headers,
+        Some(json!({"reply":"已處理"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    for (path, headers) in [(&member, &owner_headers), (&admin, &agent_headers)] {
+        assert_eq!(
+            call_app(&app, "POST", path, headers, text.clone()).await.0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            call_app(&app, "GET", path, headers, None).await.2["data"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn attachment_size_boundary_and_invalid_content(pool: PgPool) {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let owner = user(&pool, "owner").await;
+    let (_, _, ticket) = create(&pool, &owner.token, req("other", "附件")).await;
+    let path = format!(
+        "/me/support-requests/{}/messages",
+        ticket["id"].as_str().unwrap()
+    );
+    let mut oversized = b"%PDF-1.7\n".to_vec();
+    oversized.resize(1024 * 1024 + 1, b' ');
+    let app = test_app(&pool);
+    for attachment in [
+        json!({"name": "note.pdf", "data": "!"}),
+        json!({"name": "note.png", "data": STANDARD.encode("plaintext")}),
+        json!({"name": "large.pdf", "data": STANDARD.encode(&oversized)}),
+    ] {
+        let (st, _, _) = call_app(
+            &app,
+            "POST",
+            &path,
+            &ck(&owner.token),
+            Some(json!({"body":"檔案","attachment":attachment})),
+        )
+        .await;
+        assert!(
+            matches!(
+                st,
+                StatusCode::UNPROCESSABLE_ENTITY | StatusCode::PAYLOAD_TOO_LARGE
+            ),
+            "{st}"
+        );
+    }
+    let (st, _, v) = call_app(&app, "GET", &path, &ck(&owner.token), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["data"], json!([]));
+    oversized.pop();
+    let data = STANDARD.encode(oversized);
+    let (status, _, message) = call_app(
+        &app,
+        "POST",
+        &path,
+        &ck(&owner.token),
+        Some(json!({"body":"剛好 1 MiB","attachment":{"name":"limit.pdf","data":data}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{message}");
+    let download = format!("{path}/{}/attachment", message["id"].as_str().unwrap());
+    let (status, _, file) = call_app(&app, "GET", &download, &ck(&owner.token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        file["data"].as_str() == Some(data.as_str()),
+        "download must match the original attachment"
+    );
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn assignment_requires_support_and_an_active_eligible_assignee(pool: PgPool) {
+    let owner = user(&pool, "owner").await;
+    let admin = staff(&pool, "admin").await;
+    let support = staff(&pool, "support").await;
+    let finance = staff(&pool, "finance").await;
+    let blocked = staff(&pool, "blocked").await;
+    set_roles(&pool, support.id, &["support"]).await;
+    set_roles(&pool, finance.id, &["finance"]).await;
+    sqlx::query("UPDATE users SET blocked_at = now() WHERE id = $1")
+        .bind(blocked.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, _, ticket) = create(&pool, &owner.token, req("other", "指派")).await;
+    let app = test_app(&pool);
+    let headers = ck(&support.token);
+    let path = format!(
+        "/admin/support-requests/{}/assignment",
+        ticket["id"].as_str().unwrap()
+    );
+    let (st, _, choices) = call_app(
+        &app,
+        "GET",
+        "/admin/support-requests/assignees",
+        &headers,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let choices = choices["data"].as_array().unwrap();
+    assert_eq!(choices.len(), 2);
+    for (id, name) in [(admin.id, "admin"), (support.id, "support")] {
+        assert!(choices
+            .iter()
+            .any(|r| r["id"] == json!(id) && r["display_name"] == name));
+    }
+    let assignment = |id: Option<Uuid>| Some(json!({"assignee_id":id}));
+    let (st, _, _) = call_app(
+        &app,
+        "PATCH",
+        &path,
+        &ck(&finance.token),
+        assignment(Some(admin.id)),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    for id in [finance.id, owner.id, blocked.id, Uuid::new_v4()] {
+        let (st, _, _) = call_app(&app, "PATCH", &path, &headers, assignment(Some(id))).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    for assignee in [Some(admin.id), Some(support.id), None] {
+        let (st, _, row) = call_app(&app, "PATCH", &path, &headers, assignment(assignee)).await;
+        assert_eq!(st, StatusCode::OK, "{row}");
+        assert_eq!(row.get("assignee_id"), Some(&json!(assignee)));
+        let (st, _, list) = call_app(&app, "GET", "/admin/support-requests", &headers, None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(list["data"][0].get("assignee_id"), Some(&json!(assignee)));
+    }
+    let (st, _, list) =
+        call_app(&app, "GET", "/me/support-requests", &ck(&owner.token), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(list["data"][0].get("assignee_id").is_none());
+    for change in [
+        "UPDATE users SET staff_roles = '{finance}' WHERE id = $1",
+        "UPDATE users SET blocked_at = now() WHERE id = $1",
+        "UPDATE users SET deleted_at = now(), display_name = '已刪除' WHERE id = $1",
+    ] {
+        sqlx::query(
+            "UPDATE users SET staff_roles = '{admin,support}', blocked_at = NULL WHERE id = $1",
+        )
+        .bind(admin.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            call_app(&app, "PATCH", &path, &headers, assignment(Some(admin.id)))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        set_roles(&pool, admin.id, &["admin"]).await;
+        let list = call_app(&app, "GET", "/admin/support-requests", &headers, None)
+            .await
+            .2;
+        assert_eq!(list["data"][0]["assignee_id"], json!(admin.id));
+        sqlx::query(change)
+            .bind(admin.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let list = call_app(&app, "GET", "/admin/support-requests", &headers, None)
+            .await
+            .2;
+        assert_eq!(list["data"][0]["assignee_id"], Value::Null);
+        assert_eq!(list["data"][0]["assignee_name"], Value::Null);
+    }
+    let ticket_path = path.strip_suffix("/assignment").unwrap();
+    assert_eq!(
+        call_app(
+            &app,
+            "PATCH",
+            ticket_path,
+            &headers,
+            Some(json!({"reply":"完成"}))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call_app(&app, "PATCH", &path, &headers, assignment(Some(support.id)))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn concurrent_followups_respect_file_and_message_limits(pool: PgPool) {
+    let owner = user(&pool, "owner").await;
+    let (_, _, ticket) = create(&pool, &owner.token, req("other", "附件數量")).await;
+    let id = Uuid::parse_str(ticket["id"].as_str().unwrap()).unwrap();
+    let path = format!("/me/support-requests/{id}/messages");
+    let headers = ck(&owner.token);
+    let app = test_app(&pool);
+    sqlx::query("INSERT INTO support_messages(request_id,side,body,attachment_name,attachment_data)
+        SELECT $1,'staff','x', CASE WHEN n <= 9 THEN 'a.png' END, CASE WHEN n <= 9 THEN $2::bytea END
+        FROM generate_series(1,198) AS n")
+        .bind(id).bind(wishly_api::sealed::seal(b"test")).execute(&pool).await.unwrap();
+    let body = Some(json!({"body":"補充","attachment":{"name":"a.pdf","data":"JVBERi0xLjQK"}}));
+    // 先握住工單列鎖，讓兩個請求確定重疊：沒有 FOR UPDATE 時兩者都會先數完再寫入
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM support_requests WHERE id=$1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let release = async {
+        wait_until("two follow-ups blocked on the ticket row", || async {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'")
+                .fetch_one(&pool).await.unwrap() >= 2
+        })
+        .await;
+        gate.commit().await.unwrap();
+    };
+    let (left, right, _) = tokio::join!(
+        call_app(&app, "POST", &path, &headers, body.clone()),
+        call_app(&app, "POST", &path, &headers, body),
+        release,
+    );
+    let mut codes = [left.0, right.0];
+    codes.sort();
+    assert_eq!(
+        codes,
+        [StatusCode::CREATED, StatusCode::CONFLICT],
+        "並行追問不可超過附件上限"
+    );
+    for expected in [StatusCode::CREATED, StatusCode::CONFLICT] {
+        assert_eq!(
+            call_app(
+                &app,
+                "POST",
+                &path,
+                &headers,
+                Some(json!({"body":"無附件"}))
+            )
+            .await
+            .0,
+            expected
+        );
+    }
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn guest_closing_reply_requires_explicit_sharing(pool: PgPool) {
+    let agent = staff(&pool, "agent").await;
+    for share in [None, Some(false), Some(true)] {
+        let (st, _, ticket) = create_public(
+            &pool,
+            "10.2.4.1",
+            json!({"email":"guest@example.com","category":"other","body":"提問"}),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+        let id = Uuid::parse_str(ticket["id"].as_str().unwrap()).unwrap();
+        let mut closing = json!({"reply":"已處理"});
+        if let Some(value) = share {
+            closing["share_reply"] = json!(value);
+        }
+        let (st, _, reply) = call(
+            &pool,
+            "PATCH",
+            &format!("/admin/support-requests/{id}"),
+            &ck(&agent.token),
+            Some(closing),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{reply}");
+        let shared: bool =
+            sqlx::query_scalar("SELECT reply_shared FROM support_requests WHERE id=$1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(shared, share.unwrap_or(false));
+    }
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn assignment_waits_on_ticket_lock_then_sees_close(pool: PgPool) {
+    let owner = user(&pool, "owner").await;
+    let agent = staff(&pool, "agent").await;
+    let (_, _, ticket) = create(&pool, &owner.token, req("other", "指派與結案")).await;
+    let id = Uuid::parse_str(ticket["id"].as_str().unwrap()).unwrap();
+    let app = test_app(&pool);
+    // 結案在另一個交易內先拿到工單列鎖；指派要等它提交後才看得到已結案
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE support_requests SET status='closed', reply='已處理', handled_at=now() WHERE id=$1",
+    )
+    .bind(id)
+    .execute(&mut *gate)
+    .await
+    .unwrap();
+    let release = async {
+        wait_until("assignment blocked on the ticket row", || async {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'")
+                .fetch_one(&pool).await.unwrap() >= 1
+        })
+        .await;
+        gate.commit().await.unwrap();
+    };
+    let (path, headers) = (
+        format!("/admin/support-requests/{id}/assignment"),
+        ck(&agent.token),
+    );
+    let (assigned, _) = tokio::join!(
+        call_app(
+            &app,
+            "PATCH",
+            &path,
+            &headers,
+            Some(json!({"assignee_id":agent.id})),
+        ),
+        release,
+    );
+    let assignee: Option<Uuid> =
+        sqlx::query_scalar("SELECT assignee_id FROM support_requests WHERE id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        assigned.0 == StatusCode::CONFLICT && assignee.is_none(),
+        "已結案的工單不可再指派: {} {assignee:?}",
+        assigned.0
+    );
+}

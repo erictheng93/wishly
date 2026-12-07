@@ -1,10 +1,21 @@
 {
   "me": {
     "support": {
+      "leaveTicket": "End ticket session",
+      "invalidLink": "This access link is invalid. Request a new link below.",
+      "linkSent": "If the request ID and email match, a verification link will arrive by email.",
+      "sendLink": "Email me an access link",
+      "ticketId": "Request ID",
+      "lookup": "Look up a guest request",
+      "fileHint": "Optional attachment (PNG, JPEG or PDF, up to 1 MiB)",
+      "followUp": "Add a message",
+      "download": "Download attachment",
+      "requester": "Requester",
+      "conversation": "View conversation",
       "title": "Support",
       "intro": "Having a problem or want to appeal a decision? Fill in the form below and we will reply as soon as we can.",
       "email": "Contact email",
-      "emailHint": "We will reply to this address.",
+      "emailHint": "Use this address to verify access to your request.",
       "emailRequired": "Enter a contact email",
       "category": "Topic",
       "categories": {
@@ -21,7 +32,7 @@
       "submit": "Send",
       "submitting": "Sending…",
       "sent": "We received your request. We will notify you when we reply.",
-      "sentGuest": "We received your request and will reply by email.",
+      "sentGuest": "Request received. Save your request ID {id}. Use it below to get a link to your conversation.",
       "emailAlt": "You can also email support directly: ",
       "mine": "My support requests",
       "empty": "No support requests yet.",

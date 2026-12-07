@@ -1,10 +1,21 @@
 {
   "me": {
     "support": {
+      "leaveTicket": "结束查询",
+      "invalidLink": "验证链接无效，请在下方重新申请。",
+      "linkSent": "若工单编号与邮箱相符，你将收到验证链接。",
+      "sendLink": "发送验证链接",
+      "ticketId": "工单编号",
+      "lookup": "查询访客工单",
+      "fileHint": "附件（选填，PNG、JPEG 或 PDF，上限 1 MiB）",
+      "followUp": "添加消息",
+      "download": "下载附件",
+      "requester": "提问者",
+      "conversation": "查看对话",
       "title": "客服",
       "intro": "遇到问题或需要申诉，填写下方表单，我们会尽快回复。",
       "email": "联系 Email",
-      "emailHint": "我们会发邮件到这个邮箱回复你。",
+      "emailHint": "查询这笔工单时，会用这个邮箱验证身份。",
       "emailRequired": "请填写联系 Email",
       "category": "问题类型",
       "categories": {
@@ -21,7 +32,7 @@
       "submit": "提交",
       "submitting": "提交中…",
       "sent": "已收到你的客服请求，回复后会通知你。",
-      "sentGuest": "已收到你的客服请求，我们会以 Email 回复。",
+      "sentGuest": "已收到你的客服请求。请保存工单编号 {id}，在下方查询工单并获取对话链接。",
       "emailAlt": "也可以直接写信给客服：",
       "mine": "我的客服请求",
       "empty": "还没有客服请求。",

@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { computed, h, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Support from '../app/pages/support.vue'
+import SupportThread from '../app/components/SupportThread.vue'
 import AdminSupport from '../app/pages/admin/support.vue'
 import { flush, input, mount, submit } from './vueHarness'
 
@@ -13,6 +14,7 @@ const runtime = { public: { turnstileSiteKey: '' } }
 const route = { query: {} as Record<string, any> }
 const mounted: ReturnType<typeof mount>[] = []
 const stubs = {
+  SupportThread,
   CreatorHeader: { template: '<header />' },
   SupportLink: { template: '<a data-testid="support-link" />' },
   Turnstile: { props: ['modelValue'], emits: ['update:modelValue'], setup: (_: any, { emit }: any) => () => h('button', { type: 'button', class: 'ts', onClick: () => emit('update:modelValue', 'tok') }) },
@@ -27,9 +29,10 @@ const settle = async () => { await flush(); await flush(); await nextTick() }
 function show(c: any) { const m = mount(c, {}, stubs, { fmtTime: (v: any) => v }); mounted.push(m); return m.el }
 class ApiErr extends Error { constructor(public code: string, msg: string) { super(msg) } }
 beforeEach(() => {
+  sessionStorage.clear()
   user.value = null; hint.value = null; route.query = {}; runtime.public.turnstileSiteKey = ''
   fetchMe.mockImplementation(async () => user.value)
-  for (const [k, v] of Object.entries({ computed, nextTick, onMounted, ref, watch, definePageMeta: () => {}, useHead: () => {}, useSeoMeta: () => {}, useApi: () => ({ api }), useAuth: () => ({ user, fetchMe }), useAuthHint: () => hint, useRoute: () => route, useRuntimeConfig: () => runtime, errMsg: (e: any) => e.message, fmtTime: (v: any) => v, hasStaffRole: (u: any, r: string) => !!u?.staff_roles?.some((x: string) => x === r || x === 'admin') })) vi.stubGlobal(k, v)
+  for (const [k, v] of Object.entries({ computed, nextTick, onBeforeUnmount, onMounted, ref, watch, definePageMeta: () => {}, useHead: () => {}, useSeoMeta: () => {}, useApi: () => ({ api }), useAuth: () => ({ user, fetchMe }), useAuthHint: () => hint, useRoute: () => route, useRuntimeConfig: () => runtime, errMsg: (e: any) => e.message, fmtTime: (v: any) => v, hasStaffRole: (u: any, r: string) => !!u?.staff_roles?.some((x: string) => x === r || x === 'admin') })) vi.stubGlobal(k, v)
 })
 afterEach(() => { mounted.splice(0).forEach(m => m.unmount()); vi.unstubAllGlobals(); api.mockReset(); fetchMe.mockReset() })
 
@@ -48,7 +51,7 @@ it('未登入：不抓 /me、顯示 Email 與 Turnstile，送到公開端點且�
   el.querySelector<HTMLButtonElement>('.ts')!.click(); await settle()
   await submit(el); await settle()
   expect(api).toHaveBeenCalledWith('/public/support-requests', { method: 'POST', noRedirect: true, body: { email: 'a@example.com', category: 'other', body: '我被停權了', turnstile_token: 'tok' } })
-  expect(el.querySelector('[data-testid="sent"]')?.textContent).toContain('以 Email 回覆')
+  expect(el.querySelector('[data-testid="sent"]')?.textContent).toContain('工單編號 x')
 })
 
 it('未登入有 site key 但尚無 Turnstile token：不呼叫 api、顯示請先驗證', async () => {
@@ -126,7 +129,7 @@ it('後台：匿名工單顯示 mailto，只有 support / admin 看得到回覆�
   expect(el.querySelector<HTMLButtonElement>('.confirm .ok')!.disabled).toBe(true)
   await input(el, '.confirm textarea', '已回信')
   el.querySelector<HTMLButtonElement>('.confirm .ok')!.click(); await settle()
-  expect(api).toHaveBeenCalledWith('/admin/support-requests/g', { method: 'PATCH', body: { reply: '已回信' } })
+  expect(api).toHaveBeenCalledWith('/admin/support-requests/g', { method: 'PATCH', body: { reply: '已回信', share_reply: true } })
   expect(el.querySelector('[data-kind="guest"]')?.getAttribute('data-status')).toBe('closed')
 })
 
@@ -201,4 +204,69 @@ it('後台：顯示停權 / 凍結與清單、儲值脈絡，連結依角色顯�
   user.value = { staff_roles: ['admin'] }
   el = show(AdminSupport); await settle()
   for (const s of ['user-reports', 'user-topups', 'wl-reports', 'topup-link']) expect(q(el, s)).not.toBeNull()
+})
+
+it('requests a verification link for the submitted ticket', async () => {
+  const id = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b'
+  api.mockResolvedValue({ id })
+  const el = show(Support); await settle()
+  await input(el, '[data-testid="body"]', 'Help')
+  await input(el, '[data-testid="email"]', 'guest@example.com')
+  await submit(el); await settle()
+  const form = el.querySelector<HTMLFormElement>('[data-testid="lookup"]')!
+  expect(form.querySelector('input')?.value).toBe(id)
+  form.dispatchEvent(new Event('submit', { cancelable: true })); await settle()
+  expect(api).toHaveBeenCalledWith('/public/support-requests/access', { method: 'POST', noRedirect: true, body: { id, email: 'guest@example.com', turnstile_token: undefined } })
+  expect(form.querySelector('[role="status"]')).not.toBeNull()
+})
+
+it('exchanges the guest proof, removes the fragment and sends a follow-up with the ticket token', async () => {
+  const id = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b'
+  window.location.hash = `support_id=${id}&support_proof=one-time`
+  const endpoint = `/public/support-requests/${id}`
+  const options = { headers: { 'x-support-token': 'session' }, noRedirect: true }
+  const messages: any[] = []
+  let detailAttempts = 0
+  api.mockImplementation(async (url, opts) => {
+    if (url.endsWith('/exchange')) return { token: 'session' }
+    if (url === endpoint && detailAttempts++ === 0) throw new Error('Network unavailable')
+    if (url === endpoint) return { id, body: 'First', category: 'other', status: 'open' }
+    if (opts.method === 'POST') messages.push({ id: 'm', side: 'requester', body: opts.body.body })
+    return { data: messages }
+  })
+  const el = show(Support); await settle()
+  expect(window.location.hash).toBe('')
+  expect(api).toHaveBeenCalledWith('/public/support-requests/access/exchange', { method: 'POST', noRedirect: true, body: { id, proof: 'one-time' } })
+  expect(api).toHaveBeenCalledWith(endpoint, options)
+  expect(el.querySelector('[data-testid="lookup"] [role="alert"]')?.textContent).toContain('Network unavailable')
+  el.querySelector<HTMLButtonElement>('[data-testid="lookup"] [role="alert"] button')!.click(); await settle()
+  expect(api.mock.calls.filter(([url]) => url.endsWith('/exchange'))).toHaveLength(1)
+  const ticket = el.querySelector('article')!
+  ticket.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click(); await settle()
+  expect(api).toHaveBeenCalledWith(endpoint + '/messages', options)
+  await input(ticket, 'textarea', 'Second')
+  const field = ticket.querySelector<HTMLInputElement>('input[type=file]')!
+  Object.defineProperty(field, 'files', { value: [new File(['%PDF-'], 'proof.pdf', { type: 'application/pdf' })] })
+  await submit(ticket)
+  await vi.waitFor(() => expect(ticket.textContent).toContain('Second'))
+  expect(api).toHaveBeenCalledWith(endpoint + '/messages', { ...options, method: 'POST', body: { body: 'Second', attachment: { name: 'proof.pdf', data: 'JVBERi0=' } } })
+  const refreshed = show(Support); await settle()
+  expect(refreshed.querySelector('article')?.textContent).toContain('First')
+  expect(api.mock.calls.filter(([url]) => url.endsWith('/exchange'))).toHaveLength(1)
+  refreshed.querySelector<HTMLButtonElement>('article + button')!.click(); await settle()
+  expect(sessionStorage.getItem('wishly-support-ticket')).toBeNull()
+})
+
+it('assigns an open ticket to the selected support teammate', async () => {
+  user.value = { staff_roles: ['support'] }
+  api.mockImplementation(async (url, opts) => {
+    if (url.endsWith('/assignees')) return { data: [{ id: 's', display_name: 'Alex' }] }
+    if (opts?.method === 'PATCH') return { assignee_id: 's' }
+    return { data: [{ id: 'r', status: 'open', kind: 'guest', category: 'other', assignee_id: null }] }
+  })
+  const el = show(AdminSupport); await settle()
+  const select = el.querySelector<HTMLSelectElement>('article select')!
+  expect(select.options[1]?.textContent).toBe('Alex')
+  select.value = 's'; select.dispatchEvent(new Event('change')); await settle()
+  expect(api).toHaveBeenCalledWith('/admin/support-requests/r/assignment', { method: 'PATCH', body: { assignee_id: 's' } })
 })
