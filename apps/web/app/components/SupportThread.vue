@@ -61,7 +61,7 @@ async function download(id: string) {
 </script>
 <template>
   <div class="c-mt">
-    <button type="button" class="c-btn small" :aria-expanded="expanded" @click="toggle">{{ $t('me.support.conversation') }}</button>
+    <button type="button" class="c-btn small" :aria-expanded="expanded" :disabled="busy || loading" @click="toggle">{{ $t('me.support.conversation') }}</button>
     <div v-if="expanded">
       <p v-if="loading" role="status" class="c-mute">{{ $t('me.loading') }}</p>
       <p v-for="m in messages" :key="m.id" class="message">

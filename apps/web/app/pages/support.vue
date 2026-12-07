@@ -139,7 +139,7 @@ async function submit() {
     <p v-if="!guestTicket" class="c-mute">{{ $t('me.support.intro') }}</p>
     <p v-if="!ready" class="c-mute" role="status">{{ $t('me.loading') }}</p>
     <template v-else>
-      <div aria-live="polite"><p v-if="sent" class="c-ok" role="status" data-testid="sent">{{ sent }}</p></div>
+      <div aria-live="polite"><p v-if="sent && !guestTicket" class="c-ok" role="status" data-testid="sent">{{ sent }}</p></div>
       <form v-if="!guestTicket" class="c-card sp-form" novalidate data-testid="support-form" @submit.prevent="submit">
         <label v-if="!user" class="c-field"><span>{{ $t('me.support.email') }}</span><input v-model="email" type="email" autocomplete="email" maxlength="254" placeholder="name@example.com" required data-testid="email"></label>
         <p v-if="!user" class="c-mute c-small">{{ $t('me.support.emailHint') }}</p>
