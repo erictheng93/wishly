@@ -28,6 +28,20 @@ elif "/api/deployment.all" in url:
     print(os.environ.get("FAKE_DEPLOYMENTS", "[]"))
 '''
 
+# Fake docker：只答 healthy 容器查詢；FAKE_DOCKER_DIGEST 為空代表沒有健康容器，否則有一個在跑該 digest。
+FAKE_DOCKER = r'''#!/usr/bin/env python3
+import os, sys
+with open(os.environ["DOCKER_LOG"], "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\n")
+d = os.environ["FAKE_DOCKER_DIGEST"]
+if sys.argv[1] == "ps":
+    print("c1" if d else "")
+elif sys.argv[1] == "inspect":
+    print("img1")
+else:
+    print("ghcr.io/erictheng93/wishly-api@" + d)
+'''
+
 
 class AutodeployTests(unittest.TestCase):
     def setUp(self):
@@ -38,7 +52,8 @@ class AutodeployTests(unittest.TestCase):
         bin_dir.mkdir()
         (bin_dir / "curl").write_text(FAKE_CURL)
         (bin_dir / "flock").write_text("#!/bin/sh\nexit 0\n")  # macOS 沒有 flock；鎖本身不在測試範圍
-        for name in ("curl", "flock"):
+        (bin_dir / "docker").write_text(FAKE_DOCKER)
+        for name in ("curl", "flock", "docker"):
             (bin_dir / name).chmod(0o755)
         env_file = self.dir / "autodeploy.env"
         # 機密只放設定檔，與正式環境相同（腳本以 source 讀入）；環境變數不提供，確保測到這條路徑。
@@ -48,13 +63,16 @@ class AutodeployTests(unittest.TestCase):
         self.log = self.dir / "curl.log"
         base = {k: v for k, v in os.environ.items() if k not in SECRETS}
         self.env = dict(base, PATH=f"{bin_dir}:{os.environ['PATH']}", CURL_LOG=str(self.log),
+                        DOCKER_LOG=str(self.dir / "docker.log"),
                         EXPECT_API_KEY=SECRETS["DOKPLOY_API_KEY"],  # 只給假 curl 比對用，腳本不讀
                         WISHLY_AUTODEPLOY_ENV=str(env_file), WISHLY_AUTODEPLOY_STATE=str(self.state))
 
-    def run_once(self, digest, deploy_exit=0, status=None, created="2999-01-01T00:00:00.000Z"):
+    def run_once(self, digest, deploy_exit=0, status=None, created="2999-01-01T00:00:00.000Z", healthy=None):
         self.log.unlink(missing_ok=True)
+        (self.dir / "docker.log").unlink(missing_ok=True)
         deployments = [] if status is None else [{"title": f"autodeploy {digest}", "status": status, "createdAt": created}]
-        env = dict(self.env, FAKE_DIGEST=digest, FAKE_DEPLOY_EXIT=str(deploy_exit), FAKE_DEPLOYMENTS=json.dumps(deployments))
+        env = dict(self.env, FAKE_DIGEST=digest, FAKE_DEPLOY_EXIT=str(deploy_exit), FAKE_DEPLOYMENTS=json.dumps(deployments),
+                   FAKE_DOCKER_DIGEST=digest if healthy is None else healthy)  # 預設：健康容器正在跑這個 digest
         result = subprocess.run(["bash", str(SCRIPT)], env=env, text=True, capture_output=True)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
         return result, calls
@@ -99,6 +117,30 @@ class AutodeployTests(unittest.TestCase):
         self.assertEqual(self.deploys(calls), [])
         self.assertEqual(self.recorded(), "sha256:bbb")
         self.assertFalse((self.state / "pending-digest").exists())
+
+    def test_done_without_healthy_container_is_not_recorded(self):
+        self.run_once("sha256:aaa")
+        self.run_once("sha256:bbb")  # 觸發部署，pending 為剛剛
+        result, calls = self.run_once("sha256:bbb", status="done", healthy="sha256:aaa")  # 健康的是舊版（rollback）
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.dir / "docker.log").exists())
+        self.assertEqual(self.deploys(calls), [])
+        self.assertEqual(self.recorded(), "sha256:aaa")
+        result, calls = self.run_once("sha256:bbb", status="done", healthy="")  # 完全沒有健康容器
+        self.assertEqual(self.deploys(calls), [])
+        self.assertEqual(self.recorded(), "sha256:aaa")
+        (self.state / "pending-digest").write_text("sha256:bbb 0\n")  # 模擬已過 10 分鐘
+        result, calls = self.run_once("sha256:bbb", status="done", healthy="")
+        self.assertEqual(len(self.deploys(calls)), 1)
+        self.assertIn("沒有健康的容器", result.stderr)
+        self.assertEqual(self.recorded(), "sha256:aaa")
+
+    def test_done_with_healthy_container_is_recorded_after_docker_check(self):
+        self.run_once("sha256:aaa")
+        self.run_once("sha256:bbb")
+        result, calls = self.run_once("sha256:bbb", status="done")
+        self.assertEqual(self.recorded(), "sha256:bbb")
+        self.assertIn("ps -q --filter health=healthy", (self.dir / "docker.log").read_text())
 
     def test_rollback_to_previously_deployed_digest_redeploys(self):
         # A → B → A：歷史上 A 的 done 不能當成這次已部署

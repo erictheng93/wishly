@@ -16,9 +16,11 @@ RUN touch src/main.rs src/lib.rs && cargo build --release --locked --bin wishly-
 # 防線：空殼只有數百 KB、正式版數十 MB；沒編到真正的原始碼就讓建置失敗。
 RUN test "$(stat -c%s target/release/wishly-api)" -gt 10000000
 
-# distroless/cc：glibc 與 CA 憑證，無 shell、非 root。探針由 Dokploy／外部監控打 /healthz、/readyz，不用 HEALTHCHECK（映像無 curl）。
+# distroless/cc：glibc 與 CA 憑證，無 shell、非 root。映像無 curl，由執行檔自己探 /healthz；
+# 有 HEALTHCHECK，Swarm 的 start-first 更新要等新容器健康才換手、否則 rollback；/healthz 不碰 DB，DB 短暫故障不會重啟容器。
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=build /app/apps/api/target/release/wishly-api /wishly-api
 ENV RUST_LOG=info
 EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=3s --start-period=120s --retries=3 CMD ["/wishly-api", "healthcheck"]
 ENTRYPOINT ["/wishly-api"]
