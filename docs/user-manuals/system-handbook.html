@@ -1005,7 +1005,7 @@ npm run e2e:headed                                                  # 顯示瀏�
 <h3>12.2 CI（<code>.github/workflows/ci.yml</code>）</h3>
 <ul>
 <li>觸發：PR、push 到 main、每週排程（僅 web-audit）。</li>
-<li><b>api</b>：Rust 1.99.0 的 fmt、clippy（warnings 視為錯誤）、測試、覆蓋率（cargo-llvm-cov 0.9.1，版本不符拒絕）、cargo-audit 0.22.2。 <b>mutate</b>：<code>scripts/mutate.sh all</code>（上傳 receipts / patch / logs），不擋 publish-image。</li>
+<li><b>api</b>：Rust 1.100.1 的 fmt、clippy（warnings 視為錯誤）、測試、覆蓋率（cargo-llvm-cov 0.9.1，版本不符拒絕）、cargo-audit 0.22.2。 <b>mutate</b>：<code>scripts/mutate.sh all</code>（上傳 receipts / patch / logs），不擋 publish-image。</li>
 <li><b>image</b>：驗證後端 Docker 映像可建置。 <b>web</b>：typecheck → 覆蓋率 → build。 <b>e2e</b>：Playwright，失敗上傳報告與 trace。 <b>publish-image</b>：main 的 api / image / web / e2e 全綠後推 GHCR。</li>
 </ul>
 <h3>12.3 守則（改動前必讀）</h3>

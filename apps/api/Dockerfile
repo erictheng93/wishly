@@ -1,7 +1,7 @@
 # 後端映像。build context 必須是 repo 根目錄（migrations 以 sqlx::migrate! 編譯期內嵌，路徑 ../../db/migrations）：
 #   docker build -f apps/api/Dockerfile -t wishly-api .
 # 環境變數見 apps/api/.env.example；未設 APP_ENV 即 production（缺機密會拒絕啟動），容器內需設 BIND=0.0.0.0:8080。
-FROM rust:1.99.0-bookworm AS build
+FROM rust:1.100.1-bookworm AS build
 WORKDIR /app/apps/api
 # 依賴層：只複製 manifest，用空殼編譯一次，之後改 src 不必重編依賴。
 COPY apps/api/Cargo.toml apps/api/Cargo.lock ./
