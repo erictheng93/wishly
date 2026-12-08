@@ -4,16 +4,16 @@
   "margin_percentage_points": 0.5,
   "counts": {
     "lines": {
-      "covered": 7577,
-      "total": 8300
+      "covered": 21071,
+      "total": 22430
     },
     "functions": {
-      "covered": 789,
-      "total": 894
+      "covered": 2081,
+      "total": 2276
     },
     "regions": {
-      "covered": 12785,
-      "total": 14669
+      "covered": 23789,
+      "total": 27385
     }
   }
 }
