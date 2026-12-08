@@ -1,4 +1,4 @@
-# 更新已固定 SHA／digest 的 actions 與本機開發映像（會一併改版本註解）
+# 每週更新套件、GitHub Actions 與容器映像
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -15,3 +15,23 @@ updates:
       # PostgreSQL 大版本資料格式不相容（本機 volume 會起不來），且需與 CI / 正式環境的 16 一致；升級時手動處理
       - dependency-name: postgis/postgis
         update-types: ["version-update:semver-major"]
+  - package-ecosystem: cargo
+    directories: [/apps/api, /apps/web/src-tauri]
+    schedule: { interval: weekly }
+    groups:
+      cargo: { patterns: ["*"] }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: npm
+    directory: /apps/web
+    schedule: { interval: weekly }
+    groups:
+      npm: { patterns: ["*"] }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: docker
+    directory: /apps/api
+    schedule: { interval: weekly }
+    ignore: [{ dependency-name: rust }]

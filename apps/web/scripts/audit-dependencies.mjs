@@ -3,12 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-// 唯一的限期例外（見 patches/README.md）。不做成設定檔；到期後自動失效，須升版後刪除此筆。
-export const EXEMPTIONS = [{
-  ghsa: 'GHSA-fc5q-39xc-vjpf',
-  reason: 'picomatch 上游尚無修補版；只在建置時比對專案內 glob、不處理外部輸入',
-  expires: '2026-12-18',
-}]
+export const EXEMPTIONS = []
 
 const isGhsa = (v, ghsa) => typeof v === 'object' && v !== null
   && (v.url?.toLowerCase().endsWith(`/${ghsa.toLowerCase()}`) || v.ghsa?.toLowerCase() === ghsa.toLowerCase())

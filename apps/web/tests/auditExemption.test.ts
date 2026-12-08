@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error 純 JS 腳本，無型別宣告
-import { auditExemption, EXEMPTIONS } from '../scripts/audit-dependencies.mjs'
+import { auditExemption as evaluateExemption } from '../scripts/audit-dependencies.mjs'
 
-const GHSA = EXEMPTIONS[0].ghsa
+const GHSA = 'GHSA-xxxx-yyyy-zzzz'
+const entry = { ghsa: GHSA, reason: 'test fixture', expires: '2026-12-18' }
 const adv = (ghsa: string) => ({ name: 'x', severity: 'high', url: `https://github.com/advisories/${ghsa}` })
 const vuln = (via: any[], severity = 'high') => ({ severity, via })
 const today = '2026-11-18'
+const auditExemption = (audit: unknown, date: string) => evaluateExemption(audit, date, [entry])
 
 describe('auditExemption', () => {
   it('只有該公告與其遞移相依 -> 豁免', () => {
@@ -32,7 +34,7 @@ describe('auditExemption', () => {
   })
   it('過期後不豁免（到期日當天仍有效）', () => {
     const v = { vulnerabilities: { picomatch: vuln([adv(GHSA)]) } }
-    expect(auditExemption(v, EXEMPTIONS[0].expires).exempt).toBe(true)
+    expect(auditExemption(v, entry.expires).exempt).toBe(true)
     expect(auditExemption(v, '2026-12-19').exempt).toBe(false)
   })
   it('via 循環不會當掉', () => {

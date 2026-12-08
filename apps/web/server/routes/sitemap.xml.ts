@@ -6,8 +6,8 @@ import { seoIndexable } from '../utils/seoIndexable'
 // shortcut: 最多抓 20 頁探索清單（約 480 份），超過時改由後端出 sitemap 索引分檔
 const MAX_PAGES = 20
 
-async function pages<T>(url: (p: number) => string, pick: (r: any) => T[]): Promise<T[]> {
-  const out: T[] = []
+async function pages(url: (p: number) => string, pick: (r: any) => string[]): Promise<string[]> {
+  const out: string[] = []
   for (let p = 1; p && p <= MAX_PAGES;) {
     const r: any = await $fetch(url(p))
     out.push(...pick(r))
@@ -21,7 +21,7 @@ export default defineEventHandler(async (event): Promise<string> => {
   const { apiBase, siteUrl } = useRuntimeConfig(event).public
   const api = `${apiBase}/api/v1/public`
   // 各來源獨立失敗：後端某支掛掉時仍回其餘網址，不讓整份 sitemap 變 5xx
-  const safe = <T>(p: Promise<T[]>) => p.catch(() => [] as T[])
+  const safe = (p: Promise<string[]>): Promise<string[]> => p.catch(() => [])
   const [status, lists, events, brands]: [any, string[], string[], string[]] = await Promise.all([
     $fetch<any>(`${api}/status`).catch(() => ({})),
     safe(pages(p => `${api}/wishlists?page=${p}`, r => r.wishlists.filter((w: any) => w.item_count >= INDEX_MIN_ITEMS).map((w: any) => `/s/${w.slug}`))),
