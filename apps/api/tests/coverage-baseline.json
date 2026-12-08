@@ -1,6 +1,6 @@
 {
   "scope": "apps/api/src; excludes tests, examples, dependencies",
-  "toolchain": "rustc 1.99.0 / cargo-llvm-cov 0.9.1",
+  "toolchain": "rustc 1.100.1 / cargo-llvm-cov 0.9.1",
   "margin_percentage_points": 0.5,
   "counts": {
     "lines": {
