@@ -6,6 +6,13 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[tokio::main]
 async fn main() {
+    // 映像 HEALTHCHECK 用：須在讀設定之前處理，探針不重驗設定
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        let bind = std::env::var("BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
+        let port = bind.rsplit(':').next().unwrap_or("8080");
+        let ok = wishly_api::health::probe(&format!("127.0.0.1:{port}"));
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();

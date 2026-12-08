@@ -12,8 +12,9 @@
 
 ## 1. 後端
 
-**自動部署（2026-11 起）**：合併到 main → CI 全綠 → `publish-image` 推 `:<sha>` 並移動 `:latest` → VPS 上的 `wishly-autodeploy.timer` 每分鐘查 GHCR，`latest` 的 digest 一變就呼叫本機 Dokploy `POST /api/application.deploy`，之後每分鐘查 `deployment.all`，該次部署狀態為 `done` 才記為已部署；`error` 或請求後 Dokploy 一直沒有紀錄時，距上次觸發滿 10 分鐘才重觸發。GitHub 不持有任何 VPS 或 Dokploy 憑證，Dokploy 也維持不對外。所以平常只需做下面的第 1、5、6 步確認；第 2–4 步是自動部署失效或暫停時的手動做法。
+**自動部署（2026-11 起）**：合併到 main → CI 全綠 → `publish-image` 推 `:<sha>` 並移動 `:latest` → VPS 上的 `wishly-autodeploy.timer` 每分鐘查 GHCR，`latest` 的 digest 一變就呼叫本機 Dokploy `POST /api/application.deploy`，之後每分鐘查 `deployment.all`，該次部署狀態為 `done`、且有健康的容器正在跑該 digest 才記為已部署（映像內建 HEALTHCHECK，新容器不健康時 Swarm 保留舊容器並 rollback，此時不記錄，滿 10 分鐘後重觸發）；`error` 或請求後 Dokploy 一直沒有紀錄時，距上次觸發滿 10 分鐘才重觸發。GitHub 不持有任何 VPS 或 Dokploy 憑證，Dokploy 也維持不對外。所以平常只需做下面的第 1、5、6 步確認；第 2–4 步是自動部署失效或暫停時的手動做法。
 
+- **更新腳本**：改過 `wishly-autodeploy.sh` 後要在 VPS 重新安裝（`install -m 755 wishly-autodeploy.sh /usr/local/sbin/`）；新版要求在跑的映像已有 HEALTHCHECK，所以先部署映像、再安裝腳本。
 - **看紀錄**：`journalctl -u wishly-autodeploy -n 50`（每次部署印出新舊 digest）；`systemctl list-timers wishly-autodeploy.timer`。
 - **暫停**（例如資料庫維護）：`systemctl stop wishly-autodeploy.timer`；恢復：`systemctl start wishly-autodeploy.timer`（恢復後若 `latest` 已變會立即部署）。
 - **回滾**：先暫停 timer，再在 Dokploy 把映像改成 `ghcr.io/erictheng93/wishly-api:<舊 SHA>` 並 Deploy；修好後把映像改回 `:latest` 再恢復 timer。暫停期間 Dokploy 釘在舊 SHA 時，timer 觸發的部署也只會重部署那個 SHA。

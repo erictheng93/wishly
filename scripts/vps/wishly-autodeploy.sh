@@ -61,13 +61,25 @@ since = datetime.fromtimestamp(int(at), timezone.utc).strftime("%Y-%m-%dT%H:%M:%
 d = [x for x in json.load(sys.stdin) if since and x.get("title") == t and str(x.get("createdAt")) >= since]
 print(max(d, key=lambda x: str(x.get("createdAt")))["status"] if d else "none")' "$digest" "${p_at:-}")
 echo "digest ${digest} 的部署狀態：${status}"
+# Dokploy 回報 done 不代表服務活著（新容器不健康時 Swarm 會 rollback 回舊容器），所以還要有健康的容器正在跑這個 digest。
+healthy_running() {
+  local c img digests
+  for c in $(docker ps -q --filter health=healthy); do
+    img=$(docker inspect -f '{{.Image}}' "$c") || continue
+    digests=$(docker image inspect -f '{{join .RepoDigests " "}}' "$img") || continue
+    case " $digests " in *" ghcr.io/$IMAGE@$digest "*) return 0 ;; esac
+  done
+  return 1
+}
+[ "$status" = done ] && ! healthy_running && status=unhealthy
 case "$status" in
   done) echo "$digest" >"$STATE_DIR/deployed-digest"; rm -f "$STATE_DIR/pending-digest" ;;
-  none | error | cancelled)
-    # 同一 digest 距上次觸發未滿 10 分鐘就等：尚未出現紀錄，或壞映像失敗時不要每分鐘重部署
+  none | error | cancelled | unhealthy)
+    # 同一 digest 距上次觸發未滿 10 分鐘就等：尚未出現紀錄，或壞映像失敗時不要每分鐘重部署（滾動更新與 start-period 也要時間）
     if [ -n "${p_at:-}" ] && [ $(($(date +%s) - p_at)) -lt 600 ]; then
       echo "距上次觸發未滿 10 分鐘，等待"
     else
+      [ "$status" != unhealthy ] || echo "Dokploy 回報 ${digest} 部署完成，但沒有健康的容器在跑該 digest（可能已被 Swarm rollback），重新觸發" >&2
       trigger
     fi ;;
   *) ;; # running / queued / idle：等下一分鐘
