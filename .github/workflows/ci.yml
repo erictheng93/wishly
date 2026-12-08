@@ -76,7 +76,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U wishly" --health-interval 2s --health-retries 30
       mailpit:
-        image: axllent/mailpit:v1.31.6@sha256:23fe39e81bde596a918000b3135c0f85dc8bb4c9ea6be274b051143f3e300387
+        image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
         ports: ["1025:1025", "8025:8025"]
       minio:
         image: bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20
@@ -126,7 +126,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U wishly" --health-interval 2s --health-retries 30
       mailpit:
-        image: axllent/mailpit:v1.31.6@sha256:23fe39e81bde596a918000b3135c0f85dc8bb4c9ea6be274b051143f3e300387
+        image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
         ports: ["1025:1025", "8025:8025"]
     env:
       DATABASE_URL: postgres://wishly:wishly@localhost:5432/wishly
@@ -196,6 +196,16 @@ jobs:
         with: { node-version: 24, cache: npm, cache-dependency-path: apps/web/package-lock.json }
       - run: npm ci --ignore-scripts
       - run: npm run audit:security
+  tauri-audit:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with: { tool: "cargo-audit@0.22.2" }
+      - run: cargo audit -f apps/web/src-tauri/Cargo.lock
   e2e:
     # Playwright 端對端測試（見 README「測試」）：真實的 API + Web + Postgres + Mailpit。分兩台機器跑。
     needs: changes
@@ -213,7 +223,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U wishly" --health-interval 2s --health-retries 30
       mailpit:
-        image: axllent/mailpit:v1.31.6@sha256:23fe39e81bde596a918000b3135c0f85dc8bb4c9ea6be274b051143f3e300387
+        image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
         ports: ["1025:1025", "8025:8025"]
       # 圖片上傳（presign → 瀏覽器直傳 → confirm 去 EXIF）走真的物件儲存
       minio:
@@ -253,7 +263,7 @@ jobs:
     permissions: {}
     # 唯一需要設為 required 的檢查：被跳過（純文件）視為通過，任何失敗或取消視為失敗。
     if: always() && github.event_name != 'schedule'
-    needs: [changes, api-lint, api-test, mutate, image, web, web-audit, e2e]
+    needs: [changes, api-lint, api-test, mutate, image, web, web-audit, tauri-audit, e2e]
     runs-on: ubuntu-latest
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
