@@ -7,10 +7,14 @@ WORKDIR /app/apps/api
 COPY apps/api/Cargo.toml apps/api/Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && echo '' > src/lib.rs \
  && cargo build --release --locked --bin wishly-api \
- && rm -rf src target/release/wishly-api target/release/deps/wishly_api* target/release/.fingerprint/wishly-api*
+ && rm -rf src
 COPY db/migrations /app/db/migrations
 COPY apps/api/src ./src
-RUN cargo build --release --locked --bin wishly-api
+# COPY 保留 checkout 時的 mtime，比空殼編譯早；不 touch 的話 cargo 會判定不需重編，映像裡就是空殼。
+# 不可改回刪 target 內的指紋檔：那是 cargo 內部路徑，1.100 換過位置（2026-12-08 因此出過空殼映像）。
+RUN touch src/main.rs src/lib.rs && cargo build --release --locked --bin wishly-api
+# 防線：空殼只有數百 KB、正式版數十 MB；沒編到真正的原始碼就讓建置失敗。
+RUN test "$(stat -c%s target/release/wishly-api)" -gt 10000000
 
 # distroless/cc：glibc 與 CA 憑證，無 shell、非 root。探針由 Dokploy／外部監控打 /healthz、/readyz，不用 HEALTHCHECK（映像無 curl）。
 FROM gcr.io/distroless/cc-debian12:nonroot
