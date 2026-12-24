@@ -11,6 +11,7 @@ use axum::{
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use sqlx::FromRow;
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -235,7 +236,7 @@ struct W {
     owner_name: String,
     locked: bool,
     updated_at: DateTime<Utc>,
-    /// 含支持品項（成果數字不隨 updated_at 變動，不能用 ETag）
+    /// 含支持品項（公開回應不出 ETag）
     has_support: bool,
 }
 
@@ -327,13 +328,7 @@ async fn render(
 
     // 只有公開路徑上的 public 可被共用快取；受限路徑一律 no-store、不出 ETag（依觀看者而異）
     let restricted = who.is_some() || w.visibility != "public";
-    let etag = format!(
-        "\"w-{}-{}{}\"",
-        w.slug,
-        w.updated_at.timestamp_millis(),
-        if w.locked { "-l" } else { "" }
-    );
-    // 含支持品項的公開清單：成果數字不隨清單 updated_at 變動，不能用 ETag 做 304（先判斷、不讀 cookie）
+    // 含支持品項的公開清單：不出 ETag、不做 304，靠 10 秒自然過期（先判斷、不讀 cookie）
     let has_support = !restricted && w.has_support;
     let cache = [(
         header::CACHE_CONTROL,
@@ -346,16 +341,6 @@ async fn render(
         }
         .to_string(),
     )];
-    if !restricted
-        && !has_support
-        && parts
-            .headers
-            .get(header::IF_NONE_MATCH)
-            .and_then(|v| v.to_str().ok())
-            == Some(etag.as_str())
-    {
-        return Ok((StatusCode::NOT_MODIFIED, cache, [(header::ETAG, etag)]).into_response());
-    }
 
     let items: Vec<It> = sqlx::query_as(
         sqlx::AssertSqlSafe(format!("SELECT i.id, i.title, i.brand, i.spec, i.image_key, i.image_status::text AS image_status, i.product_url, i.unit_price_amount, i.price_snapshot_amount,
@@ -498,13 +483,22 @@ async fn render(
     if w.r#type == "relief" {
         relief::extend_site(&st.pool, w.id, &mut body).await?;
     }
-    if restricted {
+    if restricted || has_support {
         return Ok((cache, Json(body)).into_response());
     }
-    if has_support {
-        return Ok((cache, Json(body)).into_response());
+    // ETag 取回應內容的雜湊：捐助者改可見度 / 刪帳號、擁有者改名、事件改名都不會動清單 updated_at
+    let body = body.to_string();
+    let etag = format!("\"w-{}\"", hex::encode(Sha256::digest(&body)));
+    if parts
+        .headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        == Some(etag.as_str())
+    {
+        return Ok((StatusCode::NOT_MODIFIED, cache, [(header::ETAG, etag)]).into_response());
     }
-    Ok((cache, [(header::ETAG, etag)], Json(body)).into_response())
+    let json_type = [(header::CONTENT_TYPE, "application/json")];
+    Ok((cache, [(header::ETAG, etag)], json_type, body).into_response())
 }
 
 // ---------- 救災：事件 / 組織公開頁（皆不讀 cookie，可被 CDN 快取） ----------
@@ -536,7 +530,7 @@ mod relief {
         body: &mut Value,
     ) -> Result<(), AppError> {
         let v: Value = sqlx::query_scalar(
-            // 聯絡方式與許可公開給捐助者（資訊透明）；組織資料變動會動 organizations.updated_at（併入 ETag），permit 換掉會動清單 updated_at
+            // 聯絡方式與許可公開給捐助者（資訊透明）；組織資料與 permit 變動會反映在回應內容（ETag 取內容雜湊）
             "SELECT jsonb_build_object('org', jsonb_build_object('slug', o.slug, 'display_name', o.display_name, 'verified', o.verification_status = 'verified',
                            'public_email', o.public_email, 'public_phone', o.public_phone, 'logo_key', o.logo_key),
                     'permit', CASE WHEN p.id IS NULL THEN NULL ELSE jsonb_build_object('permit_no', p.permit_no, 'valid_from', p.valid_from, 'valid_to', p.valid_to) END,
