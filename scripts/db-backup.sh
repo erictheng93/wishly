@@ -11,11 +11,14 @@ RCLONE_IMAGE=rclone/rclone:1.68.2
 
 mkdir -p "$DIR"
 f="$DIR/wishly-$(date -u +%Y%m%dT%H%M%SZ).dump"
+trap 'rm -f "$f.part"' EXIT # 中途失敗不留半截檔
 # -Fc 自帶壓縮，壓縮後才落地與上傳；pg_restore 直接讀，不需另外解壓
 docker exec "$DB" pg_dump -U wishly -d wishly -Fc -Z zstd >"$f.part"
 # 目錄可列出才算完整，避免把截斷的檔案當成備份
 docker exec -i "$DB" pg_restore -l >/dev/null <"$f.part"
 mv "$f.part" "$f"
+# 驗證完就輪替：後面任一步失敗也不讓本機 dump 堆滿磁碟
+ls -1t "$DIR"/wishly-*.dump | tail -n +$((KEEP_LOCAL + 1)) | xargs -r rm --
 
 if [ -f "$ENV_FILE" ]; then
     # shellcheck disable=SC1090
@@ -36,7 +39,6 @@ if [ -z "$latest" ] || [ $(($(date +%s) - $(date -d "$latest" +%s))) -gt $((${BA
     echo "WAL-G 基底備份過舊或不存在（最新：${latest:-無}），見 journalctl -t wishly-walg" >&2
     exit 1
 fi
-ls -1t "$DIR"/wishly-*.dump | tail -n +$((KEEP_LOCAL + 1)) | xargs -r rm --
 # 全部成功才回報；沒收到 ping 由監控服務告警（備份靜默失敗最危險）
 if [ -n "${PING_URL:-}" ]; then curl -fsS -m 10 "$PING_URL" >/dev/null; fi
 echo "ok $f $(wc -c <"$f") bytes"
