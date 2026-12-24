@@ -180,13 +180,24 @@ async fn bus(pool: &PgPool) -> Result<&'static broadcast::Sender<(Uuid, u64)>, s
         let (tx, _) = broadcast::channel(256);
         let (pool, t) = (pool.clone(), tx.clone());
         tokio::spawn(async move {
+            let send = |id: Uuid| {
+                let _ = t.send((id, NOTIFY_SEQ.fetch_add(1, Ordering::Relaxed) + 1));
+            };
             loop {
-                while let Ok(n) = listener.recv().await {
-                    if let Ok(id) = n.payload().parse() {
-                        let _ = t.send((id, NOTIFY_SEQ.fetch_add(1, Ordering::Relaxed) + 1));
+                // try_recv：斷線時回 Ok(None) 而不是悄悄重連，期間的 NOTIFY 已遺失；
+                // 送 nil 讓所有訂閱者重查一次（nil 不對應任何清單或使用者）
+                loop {
+                    match listener.try_recv().await {
+                        Ok(Some(n)) => {
+                            if let Ok(id) = n.payload().parse() {
+                                send(id);
+                            }
+                        }
+                        Ok(None) => send(Uuid::nil()),
+                        Err(_) => break,
                     }
                 }
-                // PgListener::recv 原生支援 pool 關閉事件；關閉後不可再重連。
+                // PgListener 原生支援 pool 關閉事件；關閉後不可再重連。
                 if pool.is_closed() {
                     return;
                 }
@@ -198,6 +209,7 @@ async fn bus(pool: &PgPool) -> Result<&'static broadcast::Sender<(Uuid, u64)>, s
                     if let Ok(mut next) = pg_listener(&pool).await {
                         if next.listen(CHANNEL).await.is_ok() {
                             listener = next;
+                            send(Uuid::nil()); // 重建期間的通知也遺失了
                             break;
                         }
                     }
@@ -350,7 +362,8 @@ async fn events(
                 _ = recheck.tick(), if !public => { periodic = true; nseq = NOTIFY_SEQ.load(Ordering::Relaxed); }
                 _ = tx.closed() => break,
                 r = rx.recv() => match r {
-                    Ok((id, _)) if id != wid => continue, // 含站內通知的 user_id 訊號
+                    // 含站內通知的 user_id 訊號；nil = LISTEN 斷過線，照一般通知重查（含存取權）
+                    Ok((id, _)) if id != wid && !id.is_nil() => continue,
                     Ok((_, n)) => nseq = n,
                     Err(broadcast::error::RecvError::Closed) => break,
                     Err(_) => nseq = NOTIFY_SEQ.load(Ordering::Relaxed), // Lagged：以最新序號重查

@@ -224,6 +224,13 @@ async fn stream(State(st): State<AppState>, u: CurrentUser) -> Result<Response, 
                 _ = &mut deadline => break,
                 _ = tx.closed() => break,
                 r = rx.recv() => match r {
+                    // nil = LISTEN 斷過線：全站串流一起收到，依 user id 錯開 0–5 秒再提示，避免同時重抓
+                    Ok((id, _)) if id.is_nil() => {
+                        tokio::time::sleep(std::time::Duration::from_millis((u.id.as_u128() % 5000) as u64)).await;
+                        if tx.send(Ok(Event::default().event("inbox").data("{}"))).await.is_err() {
+                            break;
+                        }
+                    }
                     Ok((id, _)) if id != u.id => continue,
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         if tx.send(Ok(Event::default().event("inbox").data("{}"))).await.is_err() {
