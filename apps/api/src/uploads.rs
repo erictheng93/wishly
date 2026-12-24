@@ -89,7 +89,7 @@ pub(crate) async fn import_avatar(
             if old.as_deref().is_some_and(|k| k.starts_with("avatars/")) { return Ok(()); }
             let Some(url) = picture.as_deref().or(old.as_deref()).and_then(|p| avatar_source(&provider, p)) else { return Ok(()); };
             let bytes = avatar_bytes(&AVATAR_CLIENT, url).await?;
-            let (clean, ct) = tokio::task::spawn_blocking(move || strip_metadata(&bytes)).await.map_err(|e| e.to_string())??;
+            let (clean, ct) = in_slot(&DECODE_SLOTS, move || strip_metadata(&bytes)).await.map_err(|e| format!("{e:?}"))??;
             let key = format!("avatars/{}.{}", Uuid::new_v4(), ext_of(ct).unwrap());
             let mut tx = media_tx(&pool, id).await.map_err(|e| format!("{e:?}"))?;
             remember_media(&mut tx, id, Some(&key)).await.map_err(|e| format!("{e:?}"))?;
