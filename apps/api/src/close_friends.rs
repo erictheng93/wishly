@@ -47,6 +47,52 @@ async fn list(u: CurrentUser, State(st): State<AppState>) -> Result<Json<Value>,
     Ok(Json(json!({ "users": users })))
 }
 
+/// 把 `friend` 加進 `owner` 的名單（含上限與稽核）；呼叫端須已持有 pair lock。
+/// 回傳是否在名單內：已滿且不在名單內回 false、不寫入。
+pub(crate) async fn insert_capped(
+    tx: &mut sqlx::PgConnection,
+    owner: Uuid,
+    friend: Uuid,
+    diff: Value,
+) -> Result<bool, AppError> {
+    // 上限要跨 pair 序列化：同一 owner 併發加不同好友時，各 pair 鎖互不擋
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('close_friends:' || $1::text, 0))")
+        .bind(owner)
+        .execute(&mut *tx)
+        .await?;
+    let (n, listed): (i64, bool) = sqlx::query_as(
+        "SELECT count(*), coalesce(bool_or(friend_id = $2), false) FROM close_friends WHERE owner_id = $1",
+    )
+    .bind(owner)
+    .bind(friend)
+    .fetch_one(&mut *tx)
+    .await?;
+    // 已在名單內的重複加入不受上限影響（冪等）
+    if !listed && n >= MAX_CLOSE {
+        return Ok(false);
+    }
+    let r = sqlx::query(
+        "INSERT INTO close_friends (owner_id, friend_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+    )
+    .bind(owner)
+    .bind(friend)
+    .execute(&mut *tx)
+    .await?;
+    if r.rows_affected() == 1 {
+        crate::security::audit(
+            &mut *tx,
+            owner,
+            "close_friends.add",
+            "users",
+            friend,
+            None,
+            diff,
+        )
+        .await?;
+    }
+    Ok(true)
+}
+
 async fn add(
     u: CurrentUser,
     State(st): State<AppState>,
@@ -71,37 +117,8 @@ async fn add(
             "摯友只能從你的好友中選擇",
         ));
     }
-    // 上限要跨 pair 序列化：同一 owner 併發加不同好友時，各 pair 鎖互不擋
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('close_friends:' || $1::text, 0))")
-        .bind(u.id)
-        .execute(&mut *tx)
-        .await?;
-    // 已在名單內的重複 PUT 不受上限影響（冪等）
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM close_friends WHERE owner_id = $1")
-        .bind(u.id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let r = sqlx::query(
-        "INSERT INTO close_friends (owner_id, friend_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-    )
-    .bind(u.id)
-    .bind(other)
-    .execute(&mut *tx)
-    .await?;
-    if r.rows_affected() == 1 {
-        if n >= MAX_CLOSE {
-            return Err(AppError::problem(422, "LIMIT", "摯友最多 200 位"));
-        }
-        crate::security::audit(
-            &mut *tx,
-            u.id,
-            "close_friends.add",
-            "users",
-            other,
-            None,
-            json!({}),
-        )
-        .await?;
+    if !insert_capped(&mut tx, u.id, other, json!({})).await? {
+        return Err(AppError::problem(422, "LIMIT", "摯友最多 200 位"));
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
