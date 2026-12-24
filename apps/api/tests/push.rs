@@ -3,7 +3,7 @@ mod common;
 use aes_gcm::{aead::Aead, Aes128Gcm, KeyInit};
 use axum::{body::Bytes, extract::State, http::HeaderMap, Router};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
-use common::{call, ck, user, wishlist, ListOpts, TestList};
+use common::{call, ck, staff, user, wishlist, ListOpts, TestList};
 use hkdf::Hkdf;
 use p256::{elliptic_curve::sec1::ToSec1Point, PublicKey, SecretKey};
 use serde_json::{json, Value};
@@ -464,6 +464,27 @@ async fn push_follows_notification_policy_not_email(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+    wishly_api::notify::tick_at(&pool, common::noon())
+        .await
+        .unwrap();
+    assert_eq!(pushed(), 2);
+
+    // 營運 requeue 失敗通知：已送過的推播不重送
+    sqlx::query("UPDATE notifications SET status = 'failed', attempts = 6 WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let st = staff(&pool, "s").await;
+    let (s, ..) = call(
+        &pool,
+        "POST",
+        "/admin/notifications/requeue",
+        &ck(&st.token),
+        None,
+    )
+    .await;
+    assert_eq!(s, 200);
     wishly_api::notify::tick_at(&pool, common::noon())
         .await
         .unwrap();

@@ -345,7 +345,8 @@ async fn requeue_notifications(
     Staff(sid): Staff<ADMIN>,
 ) -> Result<Json<Value>, AppError> {
     let mut tx = st.pool.begin().await?;
-    let n = sqlx::query("UPDATE notifications SET status = 'pending', attempts = 0, scheduled_at = now()
+    // attempts = 1（不歸零）：下次領取是第 2 次嘗試，worker 只在第 1 次推播，已送過的推播不會再送
+    let n = sqlx::query("UPDATE notifications SET status = 'pending', attempts = 1, scheduled_at = now()
                           WHERE status = 'failed' AND scheduled_at > now() - interval '7 days' AND last_error IS DISTINCT FROM 'bad address'")
         .execute(&mut *tx).await?.rows_affected();
     audit(

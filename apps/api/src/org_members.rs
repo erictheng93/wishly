@@ -308,13 +308,16 @@ macro_rules! find_sql {
         concat!(
             "SELECT i.id, i.org_id, i.email, i.role::text, i.handle, o.display_name,
            i.cancelled_at IS NULL AND i.accepted_at IS NULL AND i.expires_at > now()
+           AND EXISTS (SELECT 1 FROM org_members m JOIN users mu ON mu.id = m.user_id AND mu.deleted_at IS NULL AND mu.blocked_at IS NULL
+                        WHERE m.org_id = i.org_id AND m.user_id = i.invited_by AND m.role = 'owner' AND m.disabled_at IS NULL)
          FROM org_invites i JOIN organizations o ON o.id = i.org_id WHERE i.token_hash=$1",
             $tail
         )
     };
 }
 
-/// 有效邀請（未取消、未接受、未過期）；未知權杖 404，其餘 410。
+/// 有效邀請（未取消、未接受、未過期，且邀請人仍是可發邀請的有效 owner）；未知權杖 404，其餘 410。
+/// accept 在組織列鎖之後再查一次，與成員降級 / 停用串行化。
 async fn find(ex: impl sqlx::PgExecutor<'_>, token: &str, lock: bool) -> R<Inv> {
     let (id, org, email, role, handle, name, ok): (
         Uuid,

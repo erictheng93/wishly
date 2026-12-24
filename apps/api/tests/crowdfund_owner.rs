@@ -1100,6 +1100,11 @@ async fn admin_order_placed_partial_refund_and_lifecycle(pool: PgPool) {
         "{b}"
     );
 
+    sqlx::query("UPDATE wishlist_items SET image_key = 'items/x.jpg', image_status = 'ready' WHERE id = (SELECT item_id FROM purchase_orders WHERE id = $1)")
+        .bind(oid)
+        .execute(&pool)
+        .await
+        .unwrap();
     // 佇列不解密；只有明確查看才寫 audit
     let (st, h, l) = call(&pool, "GET", "/admin/orders?status=pending", &ck(&s), None).await;
     assert_eq!(st, StatusCode::OK, "{l}");
@@ -1118,6 +1123,8 @@ async fn admin_order_placed_partial_refund_and_lifecycle(pool: PgPool) {
     );
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE action = 'order.view_address' AND entity_id = $1 AND actor_id = $2").bind(oid).bind(sid).fetch_one(&pool).await.unwrap();
     assert_eq!(n, 0, "列表不記收件資訊稽核");
+    let image_url = l["data"][0]["item"]["image_url"].as_str();
+    assert!(image_url.is_some_and(|u| u.ends_with("items/x.jpg")), "{l}");
     for (headers, status) in [
         (vec![], StatusCode::UNAUTHORIZED),
         (ck(&t), StatusCode::FORBIDDEN),

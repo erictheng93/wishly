@@ -50,6 +50,8 @@ struct OrdQ {
 
 #[derive(FromRow)]
 struct OrderRow {
+    image_key: Option<String>,
+    image_status: String,
     id: Uuid,
     fulfillment_type: String,
     status: String,
@@ -99,7 +101,7 @@ async fn list_orders(
         kind: None,
     });
     let rows: Vec<OrderRow> = sqlx::query_as(
-        "SELECT po.id, po.fulfillment_type::text AS fulfillment_type, po.status::text AS status, i.id AS item_id, i.title AS item_title, i.product_url,
+        "SELECT po.id, po.fulfillment_type::text AS fulfillment_type, po.status::text AS status, i.id AS item_id, i.title AS item_title, i.product_url, i.image_key, i.image_status::text AS image_status,
                 w.id AS wishlist_id, w.title AS wishlist_title, i.target_points, po.amount, po.merchant_order_id, po.tracking_no, po.failure_reason,
                 po.operator_user_id AS operator_id, ou.display_name AS operator_name,
                 po.placed_at, po.shipped_at, po.delivered_at, po.created_at, po.updated_at
@@ -112,13 +114,7 @@ async fn list_orders(
     let mut out = Vec::with_capacity(rows.len());
     // 列表不讀取或解密收件快照；明文只能由獨立查看端點取得。
     for r in rows.into_iter().take(lim as usize) {
-        let image: Option<(Option<String>, String)> = sqlx::query_as(
-            "SELECT image_key, image_status::text FROM wishlist_items WHERE id = $1",
-        )
-        .bind(r.item_id)
-        .fetch_optional(&st.pool)
-        .await?;
-        let image_url = image.and_then(|(k, s)| crate::public::image_url(k.as_deref(), &s));
+        let image_url = crate::public::image_url(r.image_key.as_deref(), &r.image_status);
         out.push((r.id, json!({
             "id": r.id, "fulfillment_type": r.fulfillment_type, "status": r.status,
             "item": { "id": r.item_id, "title": r.item_title, "product_url": r.product_url, "image_url": image_url },

@@ -580,3 +580,56 @@ async fn suspended_owner_does_not_count_for_last_owner(pool: PgPool) {
     .await;
     assert_eq!(s, StatusCode::OK, "{e}");
 }
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn invite_dies_with_inviters_ownership(pool: PgPool) {
+    let a = user(&pool, "A").await;
+    let b = user(&pool, "B").await;
+    let o = org(&pool, a.id, "verified").await;
+    member(&pool, o, a.id, "owner").await;
+    member(&pool, o, b.id, "owner").await;
+    // B 趁還是 owner 時邀請自己的另一個帳號
+    let alt = user(&pool, "alt").await;
+    verify(&pool, alt.id, "alt@x.com").await;
+    let (s, v) = invite(&pool, o, &b.token, "alt@x.com", "owner").await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let t = token_of(&v);
+    let set = |sql: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(sql)
+                .bind(o)
+                .bind(b.id)
+                .execute(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    for sql in [
+        "UPDATE org_members SET role='coordinator' WHERE org_id=$1 AND user_id=$2",
+        "UPDATE org_members SET role='owner', disabled_at=now() WHERE org_id=$1 AND user_id=$2",
+    ] {
+        set(sql).await;
+        let (s, _, p) = call(
+            &pool,
+            "GET",
+            &format!("/org-invites/{t}"),
+            &ck(&alt.token),
+            None,
+        )
+        .await;
+        assert_eq!(
+            (s, p["code"].as_str()),
+            (StatusCode::GONE, Some("INVITE_EXPIRED"))
+        );
+        let (s, v) = accept(&pool, &alt.token, &t).await;
+        assert_eq!(
+            (s, v["code"].as_str()),
+            (StatusCode::GONE, Some("INVITE_EXPIRED"))
+        );
+    }
+    // 仍是有效 owner 時照常可用
+    set("UPDATE org_members SET disabled_at=NULL WHERE org_id=$1 AND user_id=$2").await;
+    let (s, v) = accept(&pool, &alt.token, &t).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+}
