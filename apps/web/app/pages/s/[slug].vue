@@ -122,12 +122,13 @@ const toLogin = () => navigateTo(loginUrl(route.fullPath))
 const auth = useAuth()
 function onLoginExpired() { sheetItem.value = null; me.value = null; auth.user.value = null; toLogin() }
 async function openClaim(it: any) { await meReady; if (!me.value) return toLogin(); sheetItem.value = it }
+const onOnline = () => { online.value = true; reload() }, onOffline = () => (online.value = false)
 // 歸因：SSR 不讀 localStorage，掛載後才有值，避免 hydration 不一致
 const viaId = ref<string>()
 onMounted(async () => {
   rememberVia(slug, route.query.via); viaId.value = currentVia(slug)
   online.value = navigator.onLine
-  addEventListener('online', () => { online.value = true; reload() }); addEventListener('offline', () => (online.value = false))
+  addEventListener('online', onOnline); addEventListener('offline', onOffline)
   lineHint.value = isLineBrowser() && !getPref('ws_hint_dismissed')
   loadMine()
   if (hinted()) meReady = $fetch<any>(`${apiBase}/api/v1/me`, { credentials: 'include', headers: nativeHeaders() }).then(m => { me.value = m; isOwner.value = m?.id === data.value?.owner?.id }).catch(e => trackIfAnonymous(e, apiBase, slug))
@@ -165,7 +166,7 @@ function startLive() {
   })
   live.start()
 }
-onBeforeUnmount(() => { live?.stop() })
+onBeforeUnmount(() => { live?.stop(); removeEventListener('online', onOnline); removeEventListener('offline', onOffline) })
 
 
 // --- 捐助 sheet / 成功 overlay ---
