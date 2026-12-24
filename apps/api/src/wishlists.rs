@@ -1245,8 +1245,9 @@ async fn archive(
     let w = load_owned(&st.pool, id, u.id).await?;
     let mut tx = st.pool.begin().await?;
     // 交易內讀到的舊狀態才準：並行封存 / close_due 已結束的清單不再重給寬限
+    // NO KEY UPDATE：仍與認捐的 FOR SHARE 互斥，但不擋實收 INSERT 的外鍵 KEY SHARE（FOR UPDATE 會與 grace_on_close 成環）
     let was: Option<String> = sqlx::query_scalar(
-        "WITH o AS (SELECT status::text AS s FROM wishlists WHERE id=$1 AND status<>'archived' FOR UPDATE)
+        "WITH o AS (SELECT status::text AS s FROM wishlists WHERE id=$1 AND status<>'archived' FOR NO KEY UPDATE)
          UPDATE wishlists SET status='archived', closed_at = coalesce(closed_at, now()) FROM o WHERE id=$1 RETURNING o.s")
         .bind(id).fetch_optional(&mut *tx).await?;
     if was.is_some() {
@@ -2351,7 +2352,8 @@ async fn item_delete(
     }
     let mut tx = st.pool.begin().await?;
     // 清單 → 錢包 → 品項 → 捐助：所有品項都與進行中的捐助 / 認捐互斥。
-    sqlx::query("SELECT id FROM wishlists WHERE id=$1 FOR UPDATE")
+    // NO KEY UPDATE：仍與認捐的 FOR SHARE 互斥，但不擋實收 INSERT 的外鍵 KEY SHARE（實收已持品項鎖，FOR UPDATE 會死結）
+    sqlx::query("SELECT id FROM wishlists WHERE id=$1 FOR NO KEY UPDATE")
         .bind(wid)
         .execute(&mut *tx)
         .await?;
@@ -2363,44 +2365,43 @@ async fn item_delete(
     if matches!(status.as_str(), "closed" | "archived") {
         return Err(closed());
     }
-    if item.funding_mode == "crowdfund" {
-        let (captured, pledged): (i64, i64) = sqlx::query_as(
-            "SELECT count(*) FILTER (WHERE status = 'captured'), count(*) FILTER (WHERE status = 'pledged') FROM contributions WHERE item_id = $1")
-            .bind(id).fetch_one(&mut *tx).await?;
-        if captured > 0 {
+    // 不看交易前讀到的 funding_mode：期間可能已改成眾籌並收到贊助
+    let (captured, pledged): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE status = 'captured'), count(*) FILTER (WHERE status = 'pledged') FROM contributions WHERE item_id = $1")
+        .bind(id).fetch_one(&mut *tx).await?;
+    if captured > 0 {
+        return Err(AppError::problem(
+            409,
+            "ITEM_HAS_CLAIMS",
+            "品項已達標並進入採購，無法刪除。",
+        ));
+    }
+    if pledged > 0 {
+        if !q.force.unwrap_or(false) {
             return Err(AppError::problem(
                 409,
                 "ITEM_HAS_CLAIMS",
-                "品項已達標並進入採購，無法刪除。",
+                "品項已有進行中的贊助，需帶 force=true 才能刪除。",
             ));
         }
-        if pledged > 0 {
-            if !q.force.unwrap_or(false) {
-                return Err(AppError::problem(
-                    409,
-                    "ITEM_HAS_CLAIMS",
-                    "品項已有進行中的贊助，需帶 force=true 才能刪除。",
-                ));
-            }
-            let ids: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM contributions WHERE item_id = $1 AND status = 'pledged'",
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM contributions WHERE item_id = $1 AND status = 'pledged'",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        crate::notify::enqueue_donors(&mut *tx, id, "item.removed", &["pledged"]).await?; // 先通知：release 後狀態就不是 pledged 了
+        for r in crate::points::release(&mut tx, &ids, &["pledged"]).await? {
+            crate::audit_ctx::insert(
+                &mut *tx,
+                "user",
+                Some(u.id),
+                "contribution.release_by_item_delete",
+                "contributions",
+                Some(r.contribution_id),
+                Some(json!({ "points": r.back, "item_id": id })),
             )
-            .bind(id)
-            .fetch_all(&mut *tx)
             .await?;
-            crate::notify::enqueue_donors(&mut *tx, id, "item.removed", &["pledged"]).await?; // 先通知：release 後狀態就不是 pledged 了
-            for r in crate::points::release(&mut tx, &ids, &["pledged"]).await? {
-                crate::audit_ctx::insert(
-                    &mut *tx,
-                    "user",
-                    Some(u.id),
-                    "contribution.release_by_item_delete",
-                    "contributions",
-                    Some(r.contribution_id),
-                    Some(json!({ "points": r.back, "item_id": id })),
-                )
-                .await?;
-            }
         }
     }
     // 與 apply / expire_due 共用 item → claim 鎖序，避免強制取消時互鎖。

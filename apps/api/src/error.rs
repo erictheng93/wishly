@@ -166,11 +166,15 @@ impl IntoResponse for AppError {
     }
 }
 
-/// 暫時性的資料庫壅塞：連線池逾時、lock_timeout（55P03）、statement_timeout（57014）
+/// 暫時性、重試即可的資料庫錯誤：連線池逾時、lock_timeout（55P03）、statement_timeout（57014）、
+/// 死結受害者（40P01）、序列化失敗（40001）
 fn is_overload(e: &sqlx::Error) -> bool {
     match e {
         sqlx::Error::PoolTimedOut => true,
-        sqlx::Error::Database(d) => matches!(d.code().as_deref(), Some("55P03" | "57014")),
+        sqlx::Error::Database(d) => matches!(
+            d.code().as_deref(),
+            Some("55P03" | "57014" | "40P01" | "40001")
+        ),
         _ => false,
     }
 }

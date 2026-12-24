@@ -211,14 +211,8 @@ async fn create(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(AppError::Unauthorized)?;
-    if let Some((_, owner, ..)) = &acl {
-        sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
-        )
-        .bind(owner)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    if let Some((wid, owner, _)) = &acl {
+        crate::access::lock_owner(&mut tx, *owner, *wid).await?;
     }
 
     // ⓪ 清單共享鎖
@@ -549,6 +543,17 @@ async fn reallocate(
     let tgt = req.target_item_id;
     if tgt == src {
         return Err(not_allowed());
+    }
+    // 使用者 → 清單（同 create）：新認捐的 FK 要 users KEY SHARE，與刪帳號共用鎖序
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
+    )
+    .bind(user.id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::Unauthorized)?;
+    if let Some((wid, owner, _)) = &acl {
+        crate::access::lock_owner(&mut tx, *owner, *wid).await?;
     }
     // 清單共享鎖（條件同 create）→ 錢包 FOR UPDATE → 品項 → 認捐
     let locked: Option<(Uuid, Option<String>)> = sqlx::query_as(
