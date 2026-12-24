@@ -2,7 +2,7 @@
 use crate::{error::AppError, AppState};
 use axum::http::request::Parts;
 use serde_json::json;
-use sqlx::PgExecutor;
+use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
 
 /// 無向好友關係
@@ -30,6 +30,26 @@ pub async fn viewer(parts: &Parts, st: &AppState) -> Result<Option<Uuid>, AppErr
         return Ok(None);
     };
     Ok(crate::session::viewer_user(&st.pool, &tok).await?)
+}
+
+/// 鎖住清單擁有者（FOR SHARE，認捐 / 轉投在清單鎖之前取）。已刪除，或停權且為個人清單 → 404，與公開頁一致；
+/// 組織清單不看建立者帳號狀態（#253）。
+pub(crate) async fn lock_owner(
+    conn: &mut PgConnection,
+    owner: Uuid,
+    wishlist: Uuid,
+) -> Result<(), AppError> {
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT u.id FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL
+            AND (u.blocked_at IS NULL OR EXISTS (SELECT 1 FROM wishlists w WHERE w.id = $2 AND w.org_id IS NOT NULL))
+          FOR SHARE OF u",
+    )
+    .bind(owner)
+    .bind(wishlist)
+    .fetch_optional(conn)
+    .await?
+    .map(|_| ())
+    .ok_or(AppError::NotFound)
 }
 
 /// 已在外層排除 draft/archived/刪除/下架；這裡只看 visibility。

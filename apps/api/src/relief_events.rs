@@ -1,5 +1,5 @@
 //! 災害事件：建立、查重、編輯、合併與下架（spec 2026-10-27-org-relief-registration-design）。
-//! 鎖序：relief_events（依 id 由小到大）→ wishlists；取消下架會恢復據點，先鎖 organizations（FOR SHARE）。
+//! 鎖序：organizations（FOR SHARE，依 id）→ relief_events（依 id 由小到大）→ wishlists（合併、下架、取消下架皆同）。
 use crate::{
     admin::{audit, Staff, MODERATOR},
     error::AppError,
@@ -276,6 +276,11 @@ async fn merge(
         return Err(AppError::invalid("/into", "SELF", "不可合併到自己"));
     }
     let mut tx = st.pool.begin().await?;
+    // 組織先鎖（同 moderate）：許可審核改兩次據點列，第二次要事件 KEY SHARE，不先串行會死結
+    sqlx::query("SELECT id FROM organizations WHERE id IN (SELECT org_id FROM wishlists WHERE event_id = ANY($1) AND type = 'relief') ORDER BY id FOR SHARE")
+        .bind(vec![id, b.into])
+        .fetch_all(&mut *tx)
+        .await?;
     // 兩列依 id 由小到大鎖，A→B 與 B→A 同時進來也不會互鎖
     let rows = sqlx::query_as::<_, (Uuid, Option<Uuid>, String)>("SELECT id, merged_into, moderation_status::text FROM relief_events WHERE id = ANY($1) ORDER BY id FOR UPDATE")
         .bind(vec![id, b.into]).fetch_all(&mut *tx).await?;
@@ -355,12 +360,10 @@ async fn moderate(
         ));
     }
     let mut tx = st.pool.begin().await?;
-    // 取消下架會恢復據點（trigger 重驗組織與許可）：鎖序 organizations → relief_events → wishlists，
-    // 先鎖住事件下所有據點的組織，與撤銷認證 / 許可審核互斥
-    if !hide {
-        sqlx::query("SELECT id FROM organizations WHERE id IN (SELECT org_id FROM wishlists WHERE event_id = $1 AND type = 'relief') ORDER BY id FOR SHARE")
-            .bind(id).fetch_all(&mut *tx).await?;
-    }
+    // 鎖序 organizations → relief_events → wishlists：先鎖住事件下所有據點的組織，與撤銷認證 / 許可審核互斥。
+    // 下架也要：本交易改兩次據點列，第二次的外鍵檢查要組織 KEY SHARE；取消下架另有 trigger 重驗組織與許可
+    sqlx::query("SELECT id FROM organizations WHERE id IN (SELECT org_id FROM wishlists WHERE event_id = $1 AND type = 'relief') ORDER BY id FOR SHARE")
+        .bind(id).fetch_all(&mut *tx).await?;
     sqlx::query_scalar::<_, Uuid>("SELECT id FROM relief_events WHERE id=$1 FOR UPDATE")
         .bind(id)
         .fetch_optional(&mut *tx)

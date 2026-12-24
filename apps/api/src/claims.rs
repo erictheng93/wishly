@@ -298,13 +298,7 @@ async fn create(
     // 清單 → 品項：與封存 / 強制刪除互斥，避免 UPDATE 的舊快照接受已封存清單。
     if let Some((wid, owner, ..)) = &wl {
         // 通知也引用清單擁有者；同樣要先鎖 users，避免與擁有者刪帳號互鎖。
-        sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
-        )
-        .bind(owner)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(AppError::NotFound)?;
+        crate::access::lock_owner(&mut tx, *owner, *wid).await?;
         let site: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT {SITE_STATUS_SQL} FROM wishlists w WHERE w.id = $1 FOR SHARE"
         )))
@@ -560,6 +554,16 @@ async fn apply(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(AppError::NotFound)?;
+    // 加量等同新認捐：停權擁有者的個人清單不收（公開頁 404）。users 列鎖須在品項鎖之前，與刪帳號一致
+    let owner_suspended = p.qty.is_some()
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT u.blocked_at IS NOT NULL AND w.org_id IS NULL FROM wishlist_items i
+               JOIN wishlists w ON w.id = i.wishlist_id JOIN users u ON u.id = w.owner_id
+              WHERE i.id = $1 FOR SHARE OF u",
+        )
+        .bind(item_id)
+        .fetch_one(&mut *tx)
+        .await?;
     let (needed, claimed, wl_status, can_manage, locked, vis, hidden, gone, past_due, site): (
         i32,
         i32,
@@ -704,7 +708,7 @@ async fn apply(
         }
         if delta > 0 {
             // 加量等同新認捐：套用 create 的同一組閘門（刪除 / 審核下架 / 私人 / 截止 / 看得到才能捐）
-            if gone || wl_status == "draft" || vis == "private" {
+            if gone || wl_status == "draft" || vis == "private" || owner_suspended {
                 return Err(AppError::NotFound);
             }
             if hidden {
