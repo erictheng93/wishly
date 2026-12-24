@@ -785,6 +785,8 @@ async fn ensure_bucket() {
 }
 
 // ---------- 去 EXIF ----------
+/// 單張圖片解碼後的記憶體上限
+const MAX_DECODED: u64 = 128 << 20;
 /// 解碼 → 套用方向 → 重新編碼（同格式）；中繼資料（EXIF/GPS/ICC/XMP）全數丟棄。回傳 (bytes, content_type)。
 pub fn strip_metadata(data: &[u8]) -> Result<(Vec<u8>, &'static str), String> {
     use image::{ImageDecoder, ImageFormat, ImageReader};
@@ -805,9 +807,13 @@ pub fn strip_metadata(data: &[u8]) -> Result<(Vec<u8>, &'static str), String> {
     lim.max_image_width = Some(8192);
     lim.max_image_height = Some(8192);
     // 8192² × 4 = 256 MiB，故 128 MiB 才是實際上限（約 5800² RGBA）；尺寸限制保留作為早期拒絕
-    lim.max_alloc = Some(128 << 20);
+    lim.max_alloc = Some(MAX_DECODED);
     rd.limits(lim);
     let mut dec = rd.into_decoder().map_err(|e| e.to_string())?;
+    // into_decoder 不套用 max_alloc（from_decoder 也不查），解碼後大小要自己擋
+    if dec.total_bytes() > MAX_DECODED {
+        return Err("圖片解碼後超過 128 MB".into());
+    }
     let orient = dec.orientation().map_err(|e| e.to_string())?;
     let mut img = image::DynamicImage::from_decoder(dec).map_err(|e| e.to_string())?;
     img.apply_orientation(orient);
@@ -844,6 +850,24 @@ fn ext_of(ct: &str) -> Option<&'static str> {
 const CONFIRM_LIMIT: i32 = 120;
 /// 同時進行的圖片解碼數（1 GB 主機：2 × 128 MiB 上限）
 static DECODE_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+/// 佔一個名額在 blocking 池執行 f。名額隨 closure 走：用戶端斷線丟掉 future 時，
+/// 仍在跑的解碼照樣佔著，不會超過上限。
+async fn in_slot<T: Send + 'static>(
+    slots: &'static tokio::sync::Semaphore,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    let permit = slots
+        .acquire()
+        .await
+        .map_err(|_| AppError::problem(503, "BUSY", "圖片處理忙碌中，請稍後再試"))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit; // 解碼完即放行，不佔著跑 S3 與 DB
+        f()
+    })
+    .await
+    .map_err(|_| AppError::problem(500, "INTERNAL_ERROR", "圖片處理失敗"))
+}
 
 async fn presign(
     State(st): State<AppState>,
@@ -968,14 +992,7 @@ async fn confirm(
     };
     let want_ext = r.object_key.rsplit('.').next().unwrap_or("");
     // 解碼是 CPU 密集：丟 blocking 池並以全域信號量限制同時解碼數，避免耗盡 worker / 記憶體
-    let permit = DECODE_SLOTS
-        .acquire()
-        .await
-        .map_err(|_| AppError::problem(503, "BUSY", "圖片處理忙碌中，請稍後再試"))?;
-    let stripped = tokio::task::spawn_blocking(move || strip_metadata(&bytes))
-        .await
-        .map_err(|_| AppError::problem(500, "INTERNAL_ERROR", "圖片處理失敗"))?;
-    drop(permit); // 解碼完即放行，不佔著跑 S3 與 DB
+    let stripped = in_slot(&DECODE_SLOTS, move || strip_metadata(&bytes)).await?;
     match stripped {
         Ok((clean, ct)) if ext_of(ct) == Some(want_ext) => {
             // 先記下擁有權（含舊版 presign 的 key），再在交易外發佈
@@ -1275,6 +1292,52 @@ mod tests {
         assert!(!out.windows(4).any(|w| w == b"Exif"), "EXIF 殘留");
         assert!(!out.windows(2).any(|w| w == [0xFF, 0xE1]), "APP1 殘留");
         assert_eq!(image::load_from_memory(&out).unwrap().width(), 8);
+    }
+
+    /// 只有檔頭的 8000×8000 RGBA PNG（解碼後 256 MB）：必須在配置像素緩衝前就拒絕
+    #[test]
+    fn oversized_decode_is_rejected_before_allocating() {
+        fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+            out.extend((data.len() as u32).to_be_bytes());
+            let start = out.len();
+            out.extend(kind);
+            out.extend(data);
+            let mut crc = !0u32;
+            for &b in &out[start..] {
+                crc ^= b as u32;
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+                }
+            }
+            out.extend((!crc).to_be_bytes());
+        }
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = [8000u32.to_be_bytes(), 8000u32.to_be_bytes()].concat();
+        ihdr.extend([8, 6, 0, 0, 0]); // 8-bit RGBA
+        chunk(&mut png, b"IHDR", &ihdr);
+        chunk(&mut png, b"IDAT", &[0x78, 0x9c]);
+        chunk(&mut png, b"IEND", &[]);
+        assert_eq!(strip_metadata(&png).unwrap_err(), "圖片解碼後超過 128 MB");
+    }
+
+    #[tokio::test]
+    async fn decode_slot_is_held_until_blocking_work_ends() {
+        static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let task = tokio::spawn(in_slot(&SLOT, move || {
+            started_tx.send(()).unwrap();
+            let _ = release_rx.recv();
+        }));
+        started_rx.await.unwrap();
+        task.abort(); // 模擬用戶端斷線
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert_eq!(SLOT.available_permits(), 0, "解碼還在跑，名額不得放出");
+        release_tx.send(()).unwrap();
+        let _permit = tokio::time::timeout(std::time::Duration::from_secs(5), SLOT.acquire())
+            .await
+            .expect("解碼結束後要放出名額")
+            .unwrap();
     }
 
     #[test]
