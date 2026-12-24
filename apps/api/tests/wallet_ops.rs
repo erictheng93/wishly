@@ -1441,3 +1441,68 @@ async fn topups_search_transaction_numbers(pool: PgPool) {
     let (_, r) = topup_get(&pool, &st.token, "?q=merchant_123&status=failed").await;
     assert!(topup_ids(&r).is_empty());
 }
+
+/// 欠款未結清時，另一筆爭議勝訴不得解凍錢包。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn dispute_won_keeps_wallet_frozen_while_debt_open(pool: PgPool) {
+    let owner = common::user(&pool, "小米").await;
+    let TestUser { id: a, token: ta } = common::user(&pool, "甲").await;
+    let t1 = topup_credit(&pool, a, 100).await;
+    let wl = common::wishlist(&pool, owner.id, Default::default())
+        .await
+        .id;
+    let item = crowdfund_item(&pool, wl, 1000).await;
+    assert_eq!(
+        pledge(&test_app(&pool), item, &ta, 30).await.0,
+        StatusCode::CREATED
+    );
+    let t2 = topup_credit(&pool, a, 50).await;
+    let mut tx = pool.begin().await.unwrap();
+    wallet_ops::dispute_open(&mut tx, t2).await.unwrap();
+    wallet_ops::charge_back(&mut tx, t1).await.unwrap(); // 已花 30 → 欠款
+    assert!(wallet_ops::dispute_won(&mut tx, t2).await.unwrap());
+    tx.commit().await.unwrap();
+    assert_eq!(wallet_status(&pool, a).await, "frozen");
+}
+
+/// 凍結錢包的現金退款不可進入 processing / completed（拒付 + 退款＝退兩次）；駁回仍可。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn frozen_wallet_blocks_cash_payout_but_allows_rejection(pool: PgPool) {
+    let staff = common::staff(&pool, "營運").await;
+    let TestUser { id: a, token: ta } = common::user(&pool, "甲").await;
+    let topup = topup_credit(&pool, a, 100).await;
+    let (_, _, b) = refund(&pool, &ta, 40, Uuid::new_v4()).await;
+    let first = b["request"]["id"].as_str().unwrap().to_string();
+    let (_, _, b) = refund(&pool, &ta, 20, Uuid::new_v4()).await;
+    let second = b["request"]["id"].as_str().unwrap().to_string();
+    let processing = json!({ "status": "processing" });
+    assert_eq!(
+        process(&pool, &staff.token, &second, processing.clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let mut tx = pool.begin().await.unwrap();
+    wallet_ops::dispute_open(&mut tx, topup).await.unwrap();
+    tx.commit().await.unwrap();
+
+    for (id, to) in [(&first, "processing"), (&second, "completed")] {
+        let (s, _, b) = process(&pool, &staff.token, id, json!({ "status": to })).await;
+        assert_eq!(
+            (s, b["code"].as_str()),
+            (StatusCode::CONFLICT, Some("WALLET_FROZEN")),
+            "{to}"
+        );
+    }
+    for id in [&first, &second] {
+        let (s, _, b) = process(
+            &pool,
+            &staff.token,
+            id,
+            json!({ "status": "rejected", "reject_reason": "拒付處理中" }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+    }
+    assert_all_reconciled(&pool).await;
+}
