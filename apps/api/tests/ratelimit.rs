@@ -102,6 +102,19 @@ async fn report_limits(pool: PgPool) {
     common::assert_all_reconciled(&pool).await;
 }
 
+/// 匿名檢舉的 24 小時冷卻以 /64 認人：同一 /64 換位址不可重複檢舉同一清單。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn report_cooldown_keys_ipv6_by_64(pool: PgPool) {
+    let a = app(&pool);
+    common::quantity_wishlist(&pool, "RlRepV6001", 0, 5).await;
+    let post = |ip| call_with_ip(&a, report("RlRepV6001"), Some(ip));
+    assert_eq!(post("[2001:db8:1:2::1]").await.0, StatusCode::CREATED);
+    assert_eq!(
+        post("[2001:db8:1:2::2]").await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
 #[sqlx::test(migrations = "../../db/migrations")]
 async fn report_known_reporter_duplicate_returns_same_id(pool: PgPool) {
     let a = app(&pool);
@@ -172,7 +185,13 @@ async fn cleanup_removes_old_rows(pool: PgPool) {
     let u = common::user(&pool, "u").await;
     sqlx::query("INSERT INTO sessions (user_id, token_hash, expires_at) SELECT $1, decode(md5(age::text), 'hex'), now() - make_interval(days => age) FROM unnest(ARRAY[31, 29]) age")
         .bind(u.id).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO otp_challenges (email, code_hash, expires_at, created_at) SELECT 'a@x.com', 'h', now(), now() - make_interval(days => age) FROM unnest(ARRAY[3, 1]) age").execute(&pool).await.unwrap();
     ratelimit::cleanup(&pool).await.unwrap();
+    let otp: i64 = sqlx::query_scalar("SELECT count(*) FROM otp_challenges")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(otp, 1, "超過 2 天的 OTP 挑戰應清除");
     let (i, r, f, s): (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM idempotency_keys), (SELECT count(*) FROM rate_limits), (SELECT count(*) FROM login_failures), (SELECT count(*) FROM sessions)",
     )

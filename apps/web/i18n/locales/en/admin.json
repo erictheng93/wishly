@@ -221,6 +221,7 @@
       "loadMore": "Load more audit records"
     },
     "mfa": {
+      "reauthText": "For your security, confirm your identity before setting up two-factor authentication.",
       "title": "Two-step verification",
       "enabledPrompt": "Enter the 6-digit code shown in your authenticator app.",
       "intro": "Once enabled, every console sign-in requires the 6-digit code from your authenticator app (Google Authenticator, 1Password, etc.).",

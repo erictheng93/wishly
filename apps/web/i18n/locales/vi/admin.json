@@ -221,6 +221,7 @@
       "loadMore": "Tải thêm bản ghi kiểm toán"
     },
     "mfa": {
+      "reauthText": "Để bảo mật, vui lòng xác nhận danh tính trước khi thiết lập xác thực hai bước.",
       "title": "Xác minh hai bước",
       "enabledPrompt": "Nhập mã 6 chữ số hiển thị trong ứng dụng xác thực.",
       "intro": "Sau khi bật, mỗi lần đăng nhập trang quản trị bạn phải nhập mã 6 chữ số từ ứng dụng xác thực (Google Authenticator, 1Password, v.v.).",

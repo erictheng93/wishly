@@ -207,3 +207,77 @@ async fn crowdfund_contributors_follow_same_rule(pool: PgPool) {
     }
     let _ = &c.owner;
 }
+
+/// 帶上舊 ETag 重新驗證：回傳 (狀態, ETag)。
+async fn revalidate(pool: &PgPool, slug: &str, etag: &str) -> (u16, String) {
+    let (s, h, _) = call(
+        pool,
+        "GET",
+        &format!("/public/wishlists/{slug}"),
+        &[("if-none-match", etag.to_string())],
+        None,
+    )
+    .await;
+    let etag = h["etag"].to_str().unwrap().to_string();
+    (s.as_u16(), etag)
+}
+
+/// 內容沒變回 304；變了回 200 與新的 ETag。
+async fn assert_etag_tracks(pool: &PgPool, slug: &str, etag: &str) -> String {
+    let (s, new) = revalidate(pool, slug, etag).await;
+    assert_eq!(s, 200, "內容已變，不可回 304");
+    assert_ne!(new, etag);
+    assert_eq!(revalidate(pool, slug, &new).await.0, 304);
+    new
+}
+
+/// 捐助者改為不公開：清單 / 品項的 updated_at 沒動，ETag 仍要失效。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn donor_privacy_change_invalidates_public_etag(pool: PgPool) {
+    let c = ctx(&pool).await;
+    claim(&pool, &c, c.donor.id, "public", false, 1).await;
+    let cf = Ctx {
+        item: crowdfund_item(&pool, c.wid, 1000).await,
+        ..c
+    };
+    contribute(&pool, &cf, cf.donor.id, "public", false, 100).await;
+    let (s, etag) = revalidate(&pool, &cf.slug, "").await;
+    assert_eq!(s, 200);
+    assert_eq!(revalidate(&pool, &cf.slug, &etag).await.0, 304);
+
+    let mut etag = etag;
+    for (path, table) in [("claims", "claims"), ("contributions", "contributions")] {
+        let id: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT id FROM {table}")))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let (s, _, v) = call(
+            &pool,
+            "PATCH",
+            &format!("/{path}/{id}"),
+            &[ck(&cf.donor.token), idem(Uuid::new_v4())].concat(),
+            Some(serde_json::json!({ "visibility": "private" })),
+        )
+        .await;
+        assert_eq!(s, 200, "{v}");
+        etag = assert_etag_tracks(&pool, &cf.slug, &etag).await;
+    }
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn relief_event_rename_invalidates_public_etag(pool: PgPool) {
+    let owner = user(&pool, "主人").await;
+    let o = org(&pool, owner.id, "verified").await;
+    member(&pool, o, owner.id, "owner").await;
+    let p = permit(&pool, o, "approved", 30).await;
+    let (event_id, _) = event(&pool, o).await;
+    let s = site(&pool, o, owner.id, event_id, p, "active").await;
+    let (_, etag) = revalidate(&pool, &s.slug, "").await;
+    assert_eq!(revalidate(&pool, &s.slug, &etag).await.0, 304);
+    sqlx::query("UPDATE relief_events SET name = '改名事件' WHERE id = $1")
+        .bind(event_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_etag_tracks(&pool, &s.slug, &etag).await;
+}

@@ -42,10 +42,7 @@ async fn main() {
         .connect_with(opts)
         .await
         .expect("db");
-    sqlx::migrate!("../../db/migrations")
-        .run(&pool)
-        .await
-        .expect("migrate");
+    wishly_api::migrator().run(&pool).await.expect("migrate");
     let listener = tokio::net::TcpListener::bind(bind).await.unwrap();
     wishly_api::session::spawn_cache_listener(pool.clone());
     wishly_api::notify::spawn_worker(pool.clone());

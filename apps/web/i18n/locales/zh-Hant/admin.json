@@ -221,6 +221,7 @@
       "loadMore": "載入更多稽核紀錄"
     },
     "mfa": {
+      "reauthText": "為了安全，設定兩步驟驗證前請先確認身分。",
       "title": "兩步驟驗證",
       "enabledPrompt": "請輸入驗證器 App 顯示的 6 位數驗證碼。",
       "intro": "啟用後，每次登入後台都要再輸入驗證器 App（Google Authenticator、1Password 等）上的 6 位數驗證碼。",

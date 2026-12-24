@@ -749,7 +749,7 @@ async fn opposite_reallocations_lock_lowest_item_first_without_deadlock(pool: Pg
     assert_no_deadlock(
         &pool,
         before_deadlocks,
-        rr.0 == StatusCode::INTERNAL_SERVER_ERROR || pr.0 == StatusCode::INTERNAL_SERVER_ERROR,
+        rr.0.is_server_error() || pr.0.is_server_error(),
         "reallocation source-first lock order caused a PostgreSQL deadlock",
     )
     .await;
@@ -1247,7 +1247,7 @@ async fn force_delete_vs_claim_update_uses_item_then_claim_lock_order(pool: PgPo
         .bind(cid).fetch_one(&pool).await.unwrap();
     // Either transaction can be the deadlock victim. Check complete rollback:
     // deletion wins with cancellation, or update wins with a live qty=3 claim.
-    if dr.0 == StatusCode::INTERNAL_SERVER_ERROR {
+    if dr.0.is_server_error() {
         assert_eq!(ur.0, StatusCode::OK);
         assert_eq!(row, ("reserved".into(), 3, 3, false));
     } else {
@@ -1258,7 +1258,7 @@ async fn force_delete_vs_claim_update_uses_item_then_claim_lock_order(pool: PgPo
     assert_no_deadlock(
         &pool,
         before_deadlocks,
-        dr.0 == StatusCode::INTERNAL_SERVER_ERROR || ur.0 == StatusCode::INTERNAL_SERVER_ERROR,
+        dr.0.is_server_error() || ur.0.is_server_error(),
         "item deletion without item lock caused a PostgreSQL deadlock",
     )
     .await;
@@ -1733,4 +1733,556 @@ async fn grant_waiting_on_wallet_rechecks_account_deleted_by_absorb(pool: PgPool
     let r = finish(g).await;
     assert_eq!(balance(&pool, u).await, 0, "已刪帳號不可被入點");
     assert_eq!(r.0, StatusCode::NOT_FOUND, "{}", r.2);
+}
+
+/// 實收登記持品項 KEY SHARE、停在認領鎖上時，另一個操作鎖清單列再等品項 / 認領：實收 INSERT 的外鍵不可與之成環。
+async fn receipt_vs(pool: PgPool, op: &str, marker: &str) {
+    let _slot = RACE_SLOTS.acquire().await.unwrap();
+    let owner = common::user(&pool, "owner").await;
+    let vol = common::user(&pool, "vol").await;
+    let donor = common::user(&pool, "donor").await;
+    let org = common::org(&pool, owner.id, "verified").await;
+    common::member(&pool, org, owner.id, "owner").await;
+    common::member(&pool, org, vol.id, "volunteer").await;
+    let permit = common::permit(&pool, org, "approved", 30).await;
+    let (event, _) = common::event(&pool, org).await;
+    let site = common::site(&pool, org, owner.id, event, permit, "active").await;
+    let it = common::relief_item(&pool, site.id, 5).await;
+    let app = app(AppState { pool: pool.clone() });
+    let (s, _, b) = call(
+        &app,
+        "POST",
+        &format!("/items/{it}/claims"),
+        &[common::ck(&donor.token), common::idem(Uuid::new_v4())].concat(),
+        Some(json!({"qty":2})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let cid: Uuid = b["claim"]["id"].as_str().unwrap().parse().unwrap();
+    // 落在結束寬限內，清單結束時 grace_on_close 才會改這筆認領
+    sqlx::query("UPDATE claims SET expires_at = now() + interval '1 day' WHERE id=$1")
+        .bind(cid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let before = deadlocks(&pool).await;
+    let (gate, pid) = gate(&pool, "claims", cid).await;
+    let r = send(
+        &app,
+        (
+            "POST",
+            format!("/orgs/{org}/receipts"),
+            [common::ck(&vol.token), common::idem(Uuid::new_v4())].concat(),
+            Some(json!({"item_id": it, "qty": 2, "claim_id": cid})),
+        ),
+    );
+    blocked(&pool, pid, "FOR SHARE OF c", 1).await;
+    let (uri, body) = match op {
+        "item" => (format!("/items/{it}?force=true"), Value::Null),
+        "archive" => (format!("/wishlists/{}", site.id), Value::Null),
+        _ => ("/me".to_string(), json!({"confirm":"DELETE"})),
+    };
+    let d = send(&app, ("DELETE", uri, common::ck(&owner.token), Some(body)));
+    waiting(&pool, "", 2).await;
+    gate.commit().await.unwrap();
+    let rr = finish(r).await;
+    let dr = finish(d).await;
+    assert_no_deadlock(
+        &pool,
+        before,
+        rr.0.is_server_error() || dr.0.is_server_error(),
+        marker,
+    )
+    .await;
+    assert_eq!(rr.0, StatusCode::CREATED, "{}", rr.2);
+    assert!(dr.0.is_success(), "{}", dr.2);
+    common::assert_all_reconciled(&pool).await;
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn receipt_vs_item_delete_no_deadlock(pool: PgPool) {
+    receipt_vs(pool, "item", "item delete vs receipt deadlocked").await;
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn receipt_vs_archive_no_deadlock(pool: PgPool) {
+    receipt_vs(pool, "archive", "archive vs receipt deadlocked").await;
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn receipt_vs_account_delete_no_deadlock(pool: PgPool) {
+    receipt_vs(pool, "account", "account delete vs receipt deadlocked").await;
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn item_delete_sees_pledge_made_after_it_read_the_item(pool: PgPool) {
+    let _slot = RACE_SLOTS.acquire().await.unwrap();
+    let owner = common::user(&pool, "owner").await;
+    let donor = common::user(&pool, "donor").await;
+    grant(&pool, donor.id).await;
+    let wl = list(&pool, owner.id).await;
+    let it = quantity(&pool, wl, 1).await;
+    let app = app(AppState { pool: pool.clone() });
+    // 只持 FOR SHARE：刪除（清單 NO KEY UPDATE）會等，認捐（FOR SHARE）照常進行
+    let mut gate = pool.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM wishlists WHERE id=$1 FOR SHARE")
+        .bind(wl)
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let d = send(
+        &app,
+        (
+            "DELETE",
+            format!("/items/{it}"),
+            common::ck(&owner.token),
+            Some(Value::Null),
+        ),
+    );
+    blocked(&pool, pid, "FROM wishlists WHERE id", 1).await;
+    sqlx::query("UPDATE wishlist_items SET funding_mode='crowdfund', target_points=500, funding_status='open',
+                 funding_deadline=now()+interval '7 days', fulfillment_type='concierge' WHERE id=$1")
+        .bind(it)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pledge(&app, it, &donor.token, 200).await;
+    gate.commit().await.unwrap();
+    let dr = finish(d).await;
+    assert_eq!(
+        dr.0,
+        StatusCode::CONFLICT,
+        "有贊助的品項不可無聲刪除: {}",
+        dr.2
+    );
+    assert_eq!(item_state(&pool, it).await, (200, "open".into()));
+    reconciled(&pool).await;
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn account_delete_vs_reallocate_locks_donor_before_wallet(pool: PgPool) {
+    let _slot = RACE_SLOTS.acquire().await.unwrap();
+    let owner = common::user(&pool, "owner").await;
+    let donor = common::user(&pool, "donor").await;
+    grant(&pool, donor.id).await;
+    let wl = list(&pool, owner.id).await;
+    let src = funding(&pool, wl, 500).await;
+    let tgt = funding(&pool, wl, 500).await;
+    let app = app(AppState { pool: pool.clone() });
+    let cid = pledge(&app, src, &donor.token, 200).await;
+    sqlx::query("UPDATE wishlist_items SET funding_status='expired',expired_at=now() WHERE id=$1")
+        .bind(src)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let before = deadlocks(&pool).await;
+    let (gate, pid) = gate(&pool, "wishlist_items", tgt).await;
+    let r = send(
+        &app,
+        (
+            "POST",
+            format!("/contributions/{cid}/reallocate"),
+            [common::ck(&donor.token), common::idem(Uuid::new_v4())].concat(),
+            Some(json!({"target_item_id":tgt})),
+        ),
+    );
+    blocked(&pool, pid, "FROM wishlist_items WHERE id IN", 1).await;
+    let d = send(
+        &app,
+        (
+            "DELETE",
+            "/me".to_string(),
+            common::ck(&donor.token),
+            Some(json!({"confirm":"DELETE"})),
+        ),
+    );
+    waiting(&pool, "", 2).await;
+    gate.commit().await.unwrap();
+    let rr = finish(r).await;
+    let dr = finish(d).await;
+    assert_no_deadlock(
+        &pool,
+        before,
+        rr.0.is_server_error() || dr.0.is_server_error(),
+        "reallocate without donor lock deadlocked with account delete",
+    )
+    .await;
+    assert_eq!(rr.0, StatusCode::CREATED, "{}", rr.2);
+    reconciled(&pool).await;
+}
+
+/// 停權尚未提交時送出認捐 / 加量：必須在擁有者列鎖上等到結果，不可用舊快照放行。
+async fn suspension_race(pool: PgPool, increase: bool) {
+    let _slot = RACE_SLOTS.acquire().await.unwrap();
+    let owner = common::user(&pool, "owner").await;
+    let donor = common::user(&pool, "donor").await;
+    let wl = list(&pool, owner.id).await;
+    let it = quantity(&pool, wl, 5).await;
+    let app = app(AppState { pool: pool.clone() });
+    let headers = [common::ck(&donor.token), common::idem(Uuid::new_v4())].concat();
+    let mut req = (
+        "POST",
+        format!("/items/{it}/claims"),
+        headers,
+        Some(json!({"qty":2})),
+    );
+    if increase {
+        let (s, _, b) = call(&app, req.0, &req.1, &req.2, req.3).await;
+        assert_eq!(s, StatusCode::CREATED, "{b}");
+        let cid = b["claim"]["id"].as_str().unwrap();
+        req = (
+            "PATCH",
+            format!("/claims/{cid}"),
+            common::ck(&donor.token),
+            Some(json!({"qty":3})),
+        );
+    }
+    let mut gate = pool.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET blocked_at=now() WHERE id=$1")
+        .bind(owner.id)
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let c = send(&app, req);
+    common::wait_until("claim finished or waiting on suspension", || async {
+        c.is_finished()
+            || sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(pid)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    })
+    .await;
+    gate.commit().await.unwrap();
+    let cr = finish(c).await;
+    assert_eq!(
+        cr.0,
+        StatusCode::NOT_FOUND,
+        "停權中的清單不可認捐: {}",
+        cr.2
+    );
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn claim_waits_on_owner_suspension(pool: PgPool) {
+    suspension_race(pool, false).await;
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn claim_increase_waits_on_owner_suspension(pool: PgPool) {
+    suspension_race(pool, true).await;
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn suspended_owner_list_refuses_new_support_but_allows_backing_out(pool: PgPool) {
+    let owner = common::user(&pool, "owner").await;
+    let donor = common::user(&pool, "donor").await;
+    grant(&pool, donor.id).await;
+    let wl = list(&pool, owner.id).await;
+    let it = quantity(&pool, wl, 5).await;
+    let open = funding(&pool, wl, 500).await;
+    let src = funding(&pool, wl, 500).await;
+    let app = app(AppState { pool: pool.clone() });
+    let h = |key: bool| {
+        let mut h = common::ck(&donor.token);
+        if key {
+            h.extend(common::idem(Uuid::new_v4()));
+        }
+        h
+    };
+    let claim = format!("/items/{it}/claims");
+    let (s, _, b) = call(&app, "POST", &claim, &h(true), Some(json!({"qty":2}))).await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let claim_uri = format!("/claims/{}", b["claim"]["id"].as_str().unwrap());
+    let kept = pledge(&app, open, &donor.token, 100).await;
+    let moved = pledge(&app, src, &donor.token, 100).await;
+    sqlx::query("UPDATE wishlist_items SET funding_status='expired',expired_at=now() WHERE id=$1")
+        .bind(src)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET blocked_at=now() WHERE id=$1")
+        .bind(owner.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (s, _, b) = call(&app, "POST", &claim, &h(true), Some(json!({"qty":1}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "claim: {b}");
+    let (s, _, b) = common::pledge(&app, open, &donor.token, 50).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "pledge: {b}");
+    let (s, _, b) = call(
+        &app,
+        "POST",
+        &format!("/contributions/{moved}/reallocate"),
+        &h(true),
+        Some(json!({"target_item_id":open})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "reallocate: {b}");
+    let (s, _, b) = call(&app, "PATCH", &claim_uri, &h(false), Some(json!({"qty":3}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "increase: {b}");
+    let (s, _, b) = call(&app, "PATCH", &claim_uri, &h(false), Some(json!({"qty":1}))).await;
+    assert_eq!(s, StatusCode::OK, "decrease: {b}");
+    let (s, _, b) = call(&app, "DELETE", &claim_uri, &h(false), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "cancel: {b}");
+    let (s, _, b) = call(
+        &app,
+        "DELETE",
+        &format!("/contributions/{kept}"),
+        &h(true),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "withdraw: {b}");
+
+    // 組織清單不看建立者帳號狀態（#253）
+    let org = common::org(&pool, owner.id, "verified").await;
+    let site = common::general_site(&pool, org, owner.id, "active").await;
+    let item = common::relief_item(&pool, site.id, 5).await;
+    let (s, _, b) = call(
+        &app,
+        "POST",
+        &format!("/items/{item}/claims"),
+        &h(true),
+        Some(json!({"qty":1})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "org list: {b}");
+}
+
+/// 撤銷許可改兩次據點列（暫停、再推 updated_at），與事件下架 / 合併須由組織鎖串行化。
+async fn event_admin_vs_permit_review(pool: PgPool, merge: bool, marker: &str) {
+    let _slot = RACE_SLOTS.acquire().await.unwrap();
+    let st = common::staff(&pool, "staff").await;
+    let owner = common::user(&pool, "owner").await;
+    let org = common::org(&pool, owner.id, "verified").await;
+    let permit = common::permit(&pool, org, "approved", 30).await;
+    let (a, _) = common::event(&pool, org).await;
+    let (b, _) = common::event(&pool, org).await;
+    common::site(&pool, org, owner.id, a, permit, "active").await;
+    let paused = common::site(&pool, org, owner.id, a, permit, "active").await;
+    sqlx::query("UPDATE wishlists SET site_status='paused' WHERE id=$1")
+        .bind(paused.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = app(AppState { pool: pool.clone() });
+    let before = deadlocks(&pool).await;
+    let review = (
+        "POST",
+        format!("/admin/permits/{permit}/review"),
+        common::ck(&st.token),
+        Some(json!({"decision":"reject","note":"撤銷這張許可"})),
+    );
+    let (mut gate, pid) = {
+        let mut tx = pool.begin().await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        (tx, pid)
+    };
+    let (first, second) = if merge {
+        // 停在第二句 UPDATE 上（已暫停的據點被擋），此時第一個據點已由本交易改過一次
+        sqlx::query("SELECT id FROM wishlists WHERE id=$1 FOR UPDATE")
+            .bind(paused.id)
+            .execute(&mut *gate)
+            .await
+            .unwrap();
+        let r = send(&app, review);
+        blocked(&pool, pid, "SET updated_at = now() WHERE permit_id", 1).await;
+        let m = send(
+            &app,
+            (
+                "POST",
+                format!("/admin/relief-events/{a}/merge"),
+                common::ck(&st.token),
+                Some(json!({"into": b})),
+            ),
+        );
+        (r, m)
+    } else {
+        // 停在下架的稽核寫入：據點已改過一次，最後的 updated_at 尚未寫
+        sqlx::query("LOCK TABLE audit_logs IN EXCLUSIVE MODE")
+            .execute(&mut *gate)
+            .await
+            .unwrap();
+        let m = send(
+            &app,
+            (
+                "PATCH",
+                format!("/admin/relief-events/{a}"),
+                common::ck(&st.token),
+                Some(json!({"moderation_status":"hidden","moderation_reason":"不實"})),
+            ),
+        );
+        blocked(&pool, pid, "INSERT INTO audit_logs", 1).await;
+        (m, send(&app, review))
+    };
+    waiting(&pool, "", 2).await;
+    gate.commit().await.unwrap();
+    let x = finish(first).await;
+    let y = finish(second).await;
+    assert_no_deadlock(
+        &pool,
+        before,
+        x.0.is_server_error() || y.0.is_server_error(),
+        marker,
+    )
+    .await;
+    assert_eq!(x.0, StatusCode::OK, "{}", x.2);
+    assert_eq!(y.0, StatusCode::OK, "{}", y.2);
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn event_hide_vs_permit_review_no_deadlock(pool: PgPool) {
+    event_admin_vs_permit_review(pool, false, "event hide vs permit review deadlocked").await;
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn event_merge_vs_permit_review_no_deadlock(pool: PgPool) {
+    event_admin_vs_permit_review(pool, true, "event merge vs permit review deadlocked").await;
+}
+
+async fn password_account(pool: &PgPool) -> (Uuid, String, String) {
+    use argon2::{
+        password_hash::{rand_core::OsRng, SaltString},
+        Argon2, PasswordHasher,
+    };
+    let u = common::user(pool, "pw").await;
+    let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id=$1")
+        .bind(u.id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let h = Argon2::default()
+        .hash_password(b"correct-horse", &SaltString::generate(&mut OsRng))
+        .unwrap()
+        .to_string();
+    sqlx::query("INSERT INTO auth_identities (user_id, provider, provider_uid, email, password_hash) VALUES ($1,'email',$2,$2,$3)")
+        .bind(u.id).bind(&email).bind(h).execute(pool).await.unwrap();
+    (u.id, u.token, email)
+}
+
+/// 舊密碼已通過 Argon2、正要建 session 時密碼被重設（重設持 users 列鎖）：不可簽發 session。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn password_login_rechecks_hash_after_concurrent_reset(pool: PgPool) {
+    let _slot = RACE_SLOTS.acquire().await.unwrap();
+    let (uid, _, email) = password_account(&pool).await;
+    let app = app(AppState { pool: pool.clone() });
+    let (mut reset, pid) = gate(&pool, "users", uid).await;
+    let login = send(
+        &app,
+        (
+            "POST",
+            "/auth/login".to_string(),
+            vec![],
+            Some(json!({"email": email, "password": "correct-horse"})),
+        ),
+    );
+    blocked(
+        &pool,
+        pid,
+        "FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
+        1,
+    )
+    .await;
+    sqlx::query("UPDATE auth_identities SET password_hash='new' WHERE user_id=$1")
+        .bind(uid)
+        .execute(&mut *reset)
+        .await
+        .unwrap();
+    reset.commit().await.unwrap();
+    let r = finish(login).await;
+    assert_eq!(
+        r.0,
+        StatusCode::UNAUTHORIZED,
+        "舊密碼不可在重設後建立 session"
+    );
+    assert_eq!(r.2["code"], "INVALID_CREDENTIALS");
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id=$1")
+        .bind(uid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 1, "只剩測試植入的 session");
+}
+
+/// 改密碼必須先取 users 列鎖，才能與 new_session 的重核串行。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn change_password_serializes_on_the_users_row(pool: PgPool) {
+    let _slot = RACE_SLOTS.acquire().await.unwrap();
+    let (uid, token, _) = password_account(&pool).await;
+    let app = app(AppState { pool: pool.clone() });
+    let (gate, pid) = gate(&pool, "users", uid).await;
+    let change = send(
+        &app,
+        (
+            "POST",
+            "/me/password".to_string(),
+            common::ck(&token),
+            Some(json!({"current_password":"correct-horse","new_password":"battery-staple"})),
+        ),
+    );
+    blocked(&pool, pid, "SELECT id FROM users WHERE id=$1 FOR UPDATE", 1).await;
+    gate.commit().await.unwrap();
+    assert_eq!(finish(change).await.0, StatusCode::NO_CONTENT);
+}
+
+/// 刪帳號要把本人與贊助者的錢包一次依 id 鎖齊：先鎖本人（id 較大）再鎖贊助者（id 較小）會與採購單更新死結。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn account_delete_locks_wallets_in_id_order(pool: PgPool) {
+    let _slot = RACE_SLOTS.acquire().await.unwrap();
+    let donor = common::user(&pool, "donor").await;
+    let donor_wallet = grant(&pool, donor.id).await;
+    let owner = common::user(&pool, "owner").await;
+    let owner_wallet = grant(&pool, owner.id).await;
+    assert!(donor_wallet < owner_wallet, "uuid v7 依建立順序遞增");
+    // 本人餘額歸零才可刪
+    sqlx::query("UPDATE point_lots SET remaining_points=0 WHERE wallet_id=$1")
+        .bind(owner_wallet)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE point_wallets SET balance=0 WHERE id=$1")
+        .bind(owner_wallet)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let wl = list(&pool, owner.id).await;
+    let item = funding(&pool, wl, 500).await;
+    let app = app(AppState { pool: pool.clone() });
+    pledge(&app, item, &donor.token, 100).await;
+    let (gate, pid) = gate(&pool, "point_wallets", donor_wallet).await;
+    let d = send(
+        &app,
+        (
+            "DELETE",
+            "/me".to_string(),
+            common::ck(&owner.token),
+            Some(json!({"confirm":"DELETE"})),
+        ),
+    );
+    common::wait_for_blocked(&pool, pid, 1).await;
+    let mut probe = pool.begin().await.unwrap();
+    let free = sqlx::query("SELECT id FROM point_wallets WHERE id=$1 FOR NO KEY UPDATE NOWAIT")
+        .bind(owner_wallet)
+        .execute(&mut *probe)
+        .await;
+    assert!(free.is_ok(), "等較小 id 的錢包時不可已持有本人錢包");
+    probe.rollback().await.unwrap();
+    gate.commit().await.unwrap();
+    assert_eq!(finish(d).await.0, StatusCode::OK);
+    assert_eq!(balance(&pool, donor.id).await, 1000, "贊助應退回");
 }

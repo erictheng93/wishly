@@ -231,6 +231,21 @@ async fn cash_refund_patch(
             .await?
             .ok_or(AppError::NotFound)?;
     points::lock_wallets(&mut tx, &[wallet]).await?;
+    // 凍結（拒付 / 爭議）期間不可撥款，否則同一筆錢退兩次；駁回退點不受限
+    if to != "rejected" {
+        let frozen: bool =
+            sqlx::query_scalar("SELECT status = 'frozen' FROM point_wallets WHERE id = $1")
+                .bind(wallet)
+                .fetch_one(&mut *tx)
+                .await?;
+        if frozen {
+            return Err(AppError::problem(
+                409,
+                "WALLET_FROZEN",
+                "錢包已凍結，不可撥款，請駁回此申請或先處理爭議 / 欠款",
+            ));
+        }
+    }
     let row: Option<(i64, Value, String)> = sqlx::query_as(
         "UPDATE cash_refund_requests SET status = $2::text::refund_request_status, processed_by = $3,
                 reject_reason = COALESCE($4, reject_reason),
@@ -410,7 +425,7 @@ pub async fn dispute_open(tx: &mut Tx<'_>, topup_id: Uuid) -> R<bool> {
     Ok(true)
 }
 
-/// 爭議勝訴：disputed → paid，錢包恢復 active（若沒有其他爭議中的儲值）。不是 disputed → false。
+/// 爭議勝訴：disputed → paid，錢包恢復 active（若沒有其他爭議中的儲值與未結欠款）。不是 disputed → false。
 pub async fn dispute_won(tx: &mut Tx<'_>, topup_id: Uuid) -> R<bool> {
     let (wallet, _, status) = lock_topup(tx, topup_id).await?;
     if status != "disputed" {
@@ -420,7 +435,7 @@ pub async fn dispute_won(tx: &mut Tx<'_>, topup_id: Uuid) -> R<bool> {
         .bind(topup_id)
         .execute(&mut **tx)
         .await?;
-    let unfrozen = sqlx::query("UPDATE point_wallets SET status = 'active' WHERE id = $1 AND status = 'frozen' AND NOT EXISTS (SELECT 1 FROM topups WHERE wallet_id = $1 AND status = 'disputed')")
+    let unfrozen = sqlx::query("UPDATE point_wallets SET status = 'active' WHERE id = $1 AND status = 'frozen' AND NOT EXISTS (SELECT 1 FROM topups WHERE wallet_id = $1 AND status = 'disputed') AND NOT EXISTS (SELECT 1 FROM wallet_debts WHERE wallet_id = $1 AND status = 'open')")
         .bind(wallet)
         .execute(&mut **tx)
         .await?

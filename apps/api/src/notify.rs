@@ -288,17 +288,7 @@ pub fn spawn_worker(pool: PgPool) {
             idle = match tick_db(&pool, chrono::Utc::now()).await {
                 Ok((0, ..)) => (idle + 1).min(5),
                 Ok((_, out, pushes)) => {
-                    for o in out {
-                        // 站內信已寫入；信留在 pending，租約到期後重新領取，不會重複站內信
-                        if tx.try_send(Job::Mail(o)).is_err() {
-                            tracing::warn!("notify send queue full, mail deferred to lease expiry");
-                        }
-                    }
-                    for (u, t, path) in pushes {
-                        if tx.try_send(Job::Push(u, t, path)).is_err() {
-                            tracing::warn!("notify send queue full, push dropped");
-                        }
-                    }
+                    enqueue_jobs(&pool, &tx, out, pushes).await;
                     1
                 }
                 Err(e) => {
@@ -309,6 +299,36 @@ pub fn spawn_worker(pool: PgPool) {
             tokio::time::sleep(Duration::from_secs(idle)).await; // pending 掃描走 notifications_due_idx
         }
     });
+}
+
+/// 排進寄送佇列。塞不下的信留在 pending（站內信已寫入），租約到期後重新領取：退還本次嘗試，
+/// 並一併扣下它的推播——下次領取時 attempts 又是 1，推播在那時才送，不會送兩次。
+async fn enqueue_jobs(
+    pool: &PgPool,
+    tx: &tokio::sync::mpsc::Sender<Job>,
+    out: Vec<Outbound>,
+    mut pushes: Vec<PushJob>,
+) {
+    for o in out {
+        let id = o.id;
+        if tx.try_send(Job::Mail(o)).is_err() {
+            tracing::warn!("notify send queue full, mail deferred to lease expiry");
+            pushes.retain(|p| p.0 != id);
+            if let Err(e) =
+                sqlx::query("UPDATE notifications SET attempts = attempts - 1 WHERE id = $1")
+                    .bind(id)
+                    .execute(pool)
+                    .await
+            {
+                tracing::warn!(error = %e, "notify attempt refund");
+            }
+        }
+    }
+    for (_, u, t, path) in pushes {
+        if tx.try_send(Job::Push(u, t, path)).is_err() {
+            tracing::warn!("notify send queue full, push dropped");
+        }
+    }
 }
 
 /// 最後一欄 has_inbox：領取時已寫過站內信（安靜時段延後的 email、重試），不再改站內欄位也不再發訊號。
@@ -643,7 +663,8 @@ pub async fn tick_at(
     Ok(n)
 }
 
-type PushJob = (Uuid, String, String);
+/// (通知 id, user_id, 標題, 站內路徑)
+type PushJob = (Uuid, Uuid, String, String);
 
 /// DB 階段：領取到站內信 / 排程做完，回傳領取筆數與待寄的 email、推播（不含寄送）。
 async fn tick_db(
@@ -663,14 +684,15 @@ async fn tick_db(
         return Ok((0, Vec::new(), Vec::new()));
     }
     let n = rows.len();
-    let mut bundled = std::collections::HashSet::new();
+    // 本輪處理過或已併掉的列：不再處理，也不可被後面的列併入（已排寄送的列仍是 pending，併了會寄兩次）
+    let mut seen = std::collections::HashSet::new();
     // DB 階段（含站內信）先對整批做完，再併發寄信
     let (mut out, mut pushes) = (Vec::new(), Vec::new());
     for row in rows {
-        if bundled.contains(&row.0) {
+        if !seen.insert(row.0) {
             continue;
         }
-        out.extend(handle(pool, now, tok, row, &mut bundled, &mut pushes).await?);
+        out.extend(handle(pool, now, tok, row, &mut seen, &mut pushes).await?);
     }
     Ok((n, out, pushes))
 }
@@ -688,11 +710,11 @@ async fn send_all(pool: &PgPool, out: Vec<Outbound>) {
     .await;
 }
 
-async fn push_all(pool: &PgPool, pushes: Vec<(Uuid, String, String)>) {
+async fn push_all(pool: &PgPool, pushes: Vec<PushJob>) {
     futures_util::StreamExt::for_each_concurrent(
         futures_util::stream::iter(pushes),
         SEND_CONCURRENCY,
-        |(u, title, path)| async move {
+        |(_, u, title, path)| async move {
             crate::push::deliver(pool, u, &title, &path).await;
         },
     )
@@ -704,13 +726,15 @@ async fn handle(
     now: chrono::DateTime<chrono::Utc>,
     tok: Uuid,
     (id, uid, gid, channel, kind, mut payload, attempts, has_inbox): PendingNotification,
-    bundled: &mut std::collections::HashSet<Uuid>,
-    pushes: &mut Vec<(Uuid, String, String)>,
+    seen: &mut std::collections::HashSet<Uuid>,
+    pushes: &mut Vec<PushJob>,
 ) -> Result<Option<Outbound>, sqlx::Error> {
     macro_rules! done {
         ($st:expr, $err:expr) => {{
-            // 主列取消：先前併入它的成員沒有人會寄，放回 pending 由各自重驗
+            // 主列因重驗取消：先前併入它的成員沒有人會寄，放回 pending 由各自重驗。
+            // 只是 email 不寄（靜音 / 沒有信箱）時不放回：主列的站內信已涵蓋成員，放回會重複
             if $st == "cancelled"
+                && !matches!($err, "muted" | "no email recipient")
                 && payload["more_items"]
                     .as_array()
                     .is_some_and(|a| !a.is_empty())
@@ -927,6 +951,7 @@ async fn handle(
                   AND (n.kind <> 'claim.item_changed' OR n.payload->>'item_id' = $6)
                   AND n.scheduled_at <= now() + interval '6 hours'
                   AND (n.lease_until IS NULL OR n.lease_until <= now() OR n.lease_id = $7)
+                  AND NOT (n.id = ANY($8))
                   AND CASE n.kind
                         WHEN 'claim.purchase_reminder' THEN EXISTS (
                           SELECT 1 FROM claims c WHERE c.id = (n.payload->>'claim_id')::uuid
@@ -940,8 +965,9 @@ async fn handle(
                UPDATE notifications SET status = 'sent', sent_at = now(), last_error = 'bundled:' || $4::text
                  FROM m WHERE notifications.id = m.id RETURNING notifications.id)
              SELECT m.id, m.title FROM m JOIN u ON u.id = m.id")
-            .bind(uid).bind(gid).bind(&kind).bind(id).bind(has_inbox).bind(payload["item_id"].as_str()).bind(tok).fetch_all(pool).await?;
-        bundled.extend(merged.iter().map(|(i, _)| *i));
+            .bind(uid).bind(gid).bind(&kind).bind(id).bind(has_inbox).bind(payload["item_id"].as_str()).bind(tok)
+            .bind(seen.iter().copied().collect::<Vec<Uuid>>()).fetch_all(pool).await?;
+        seen.extend(merged.iter().map(|(i, _)| *i));
         // 品項變更併的是同一品項，不需要「共 N 件」
         if !merged.is_empty() && kind != "claim.item_changed" {
             // 寫回 DB：被併入的列已標 sent，主列重試時要靠這份清單；重試時可能再併入新列，所以累加
@@ -1037,7 +1063,7 @@ async fn handle(
     }
     // 推播：時機與合併都跟 email 一樣，但不受 email 開關影響；關了站內就不推。attempts 為 1 才推，email 重試不重複推
     if let (Some(u), true, 1) = (uid, inbox_on, attempts) {
-        pushes.push((u, inbox_title.to_string(), inbox_link(&kind, &payload)));
+        pushes.push((id, u, inbox_title.to_string(), inbox_link(&kind, &payload)));
     }
     // 標 sent（不是 cancelled）：品項修改的 1 小時冷卻看同類的 sent_at
     if uid.is_some() && tier == EmailTier::PushOnly {
@@ -2149,6 +2175,52 @@ mod tests {
     use super::*;
     use chrono::{TimeZone, Utc};
     use serde_json::json;
+
+    #[sqlx::test(migrations = "../../db/migrations")]
+    async fn full_queue_refunds_attempt_and_holds_push(pool: PgPool) {
+        let mut out = Vec::new();
+        for _ in 0..2 {
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO notifications (user_id, channel, kind, attempts) VALUES (gen_random_uuid(), 'email', 'wallet.frozen', 1) RETURNING id",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            out.push(Outbound {
+                id,
+                kind: "wallet.frozen".into(),
+                to: String::new(),
+                subject: String::new(),
+                body: String::new(),
+                attempts: 1,
+            });
+        }
+        let (queued, dropped) = (out[0].id, out[1].id);
+        let pushes = [queued, dropped]
+            .map(|id| (id, Uuid::new_v4(), id.to_string(), "/".to_string()))
+            .to_vec();
+        // 容量 2：第一封信與它的推播進得去；第二封信塞不下（先佔一格）
+        let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+        let filler = tx.clone().try_reserve_owned().unwrap();
+        enqueue_jobs(&pool, &tx, out, pushes).await;
+        drop(filler);
+        let mut got = Vec::new();
+        while let Ok(j) = rx.try_recv() {
+            got.push(match j {
+                Job::Mail(o) => ("mail", o.id.to_string()),
+                Job::Push(_, title, _) => ("push", title),
+            });
+        }
+        assert_eq!(got, [("mail", queued.to_string())]);
+        for (id, want) in [(queued, 1i16), (dropped, 0)] {
+            let a: i16 = sqlx::query_scalar("SELECT attempts FROM notifications WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(a, want);
+        }
+    }
 
     #[test]
     fn lang_parse_chinese_variants() {

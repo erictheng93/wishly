@@ -523,6 +523,8 @@ async fn webhook(
     let get = |k: &str| param(&params, k);
     let trade_no = get("MerchantTradeNo").unwrap_or_default();
     let bad = || AppError::problem(400, "BAD_REQUEST", "通知欄位不完整");
+    // 使用者拿得到自己的付款表單（簽章有效）：沒有 RtnCode 就不是付款結果通知，任何寫入之前擋下
+    let rtn_code = get("RtnCode").ok_or_else(bad)?;
 
     let row: Option<(Uuid, i64, String)> = sqlx::query_as(
         "SELECT id, amount, status::text FROM topups WHERE merchant_trade_no = $1 AND provider = 'ecpay'",
@@ -537,7 +539,7 @@ async fn webhook(
     if !matches!(status.as_str(), "pending" | "expired" | "failed") {
         return Ok(ok_text());
     }
-    if get("RtnCode") != Some("1") {
+    if rtn_code != "1" {
         // 條件式 UPDATE 本身即原子：與入帳競爭時，已 paid 的列不會被改回 failed
         sqlx::query("UPDATE topups SET status = 'failed', failure_reason = $2, updated_at = now() WHERE id = $1 AND status = 'pending'")
             .bind(id)

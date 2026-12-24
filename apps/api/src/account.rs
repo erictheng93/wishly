@@ -263,6 +263,13 @@ async fn delete_me(
     if admin {
         crate::admin::protect_last_admin(&mut tx, id).await?;
     }
+    // 鎖序 wishlists → 錢包（同認捐 / 採購單更新）：先鎖本人的個人清單，下面才能一次把會用到的錢包鎖齊
+    sqlx::query(
+        "SELECT id FROM wishlists WHERE owner_id = $1 AND org_id IS NULL ORDER BY id FOR UPDATE",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     // P2-A：還有進行中的認捐（pledged）或點數餘額就不能刪帳號（否則點數會憑空消失）。先鎖錢包，與認捐 / 營運發點互斥。
     // captured（已達標、採購中）的認捐不擋：點數已花出，帳號匿名化後 donor_name 一併去識別。
     // 鎖序同 wallet_ops::lock_topup（topups → 錢包）：已鎖住儲值、正等錢包的爭議 / 拒付先完成，下面才看得到凍結或欠款。
@@ -270,10 +277,17 @@ async fn delete_me(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("SELECT id FROM point_wallets WHERE user_id = $1 FOR UPDATE")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    // 本人的錢包 + 在本人個人清單上贊助者的錢包（下面 release_pledged 會退點）一次依 id 鎖齊，維持多錢包鎖序。
+    // 之後不會多出新的贊助者：認捐要先對清單擁有者的 users 列 FOR SHARE，被上面的 FOR UPDATE 擋住。
+    sqlx::query(
+        "SELECT id FROM point_wallets WHERE user_id = $1
+            OR id IN (SELECT c.wallet_id FROM contributions c JOIN wishlists w ON w.id = c.wishlist_id
+                       WHERE w.owner_id = $1 AND w.org_id IS NULL AND c.status = 'pledged')
+          ORDER BY id FOR UPDATE",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     let held: (i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM contributions WHERE user_id = $1 AND status = 'pledged'), (SELECT coalesce(sum(balance), 0)::bigint FROM point_wallets WHERE user_id = $1)")
         .bind(id).fetch_one(&mut *tx).await?;
@@ -332,12 +346,23 @@ async fn delete_me(
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM otp_challenges WHERE link_user_id=$1 OR email = (SELECT email FROM users WHERE id = $1)").bind(id).execute(&mut *tx).await?;
+    // 失敗登入紀錄以 email 為鍵（含綁定的 email），須在刪 identity 與清 users.email 之前
+    sqlx::query("DELETE FROM login_failures WHERE email IN (SELECT email FROM users WHERE id = $1
+                   UNION SELECT provider_uid FROM auth_identities WHERE user_id = $1 AND provider = 'email')")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM totp_recovery_codes WHERE user_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM auth_identities WHERE user_id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
     // 組織據點不屬於個人：轉給其他 owner / coordinator（owner 優先、最早加入）；本人的成員資格停用；組織已無人可管理就關閉全部據點（保持公開）。
     // 鎖序 organizations(FOR UPDATE，依 id) → wishlists：與撤銷驗證、據點上線一致，必須先於任何 wishlists 更新。
+    // 清單列用 NO KEY UPDATE：實收持品項 / 認領鎖時 INSERT 要清單 KEY SHARE，FOR UPDATE 會與 grace_on_close 死結。
     // 鎖本人所屬的每個組織（不只擁有據點的）：同組織的管理者同時刪帳號會被序列化，後者看得到前者已停用的成員資格。
     let site_orgs: Vec<Uuid> = sqlx::query_scalar(
         "SELECT org_id FROM org_members WHERE user_id = $1 AND disabled_at IS NULL
@@ -348,7 +373,7 @@ async fn delete_me(
         .execute(&mut *tx)
         .await?;
     let mut site_slugs: Vec<String> = sqlx::query_scalar(
-        "WITH s AS (SELECT id, org_id FROM wishlists WHERE owner_id = $1 AND org_id IS NOT NULL AND deleted_at IS NULL ORDER BY id FOR UPDATE)
+        "WITH s AS (SELECT id, org_id FROM wishlists WHERE owner_id = $1 AND org_id IS NOT NULL AND deleted_at IS NULL ORDER BY id FOR NO KEY UPDATE)
          UPDATE wishlists w SET owner_id = r.uid FROM s
            JOIN LATERAL (SELECT m.user_id AS uid FROM org_members m JOIN users mu ON mu.id = m.user_id AND mu.deleted_at IS NULL AND mu.blocked_at IS NULL
                           WHERE m.org_id = s.org_id AND m.disabled_at IS NULL AND m.role IN ('owner', 'coordinator') AND m.user_id <> $1
@@ -368,7 +393,7 @@ async fn delete_me(
                      WHERE w.org_id = ANY($1) AND w.deleted_at IS NULL AND w.status IN ('draft', 'active')
                        AND NOT EXISTS (SELECT 1 FROM org_members m JOIN users mu ON mu.id = m.user_id AND mu.deleted_at IS NULL AND mu.blocked_at IS NULL
                                         WHERE m.org_id = w.org_id AND m.disabled_at IS NULL AND m.role IN ('owner', 'coordinator'))
-                     ORDER BY w.id FOR UPDATE OF w)
+                     ORDER BY w.id FOR NO KEY UPDATE OF w)
          UPDATE wishlists SET status = 'closed', site_status = 'closed', event_paused_at = NULL, closed_at = COALESCE(wishlists.closed_at, now())
            FROM o WHERE wishlists.id = o.id RETURNING wishlists.id, wishlists.slug::text, o.status = 'active'")
         .bind(&site_orgs).fetch_all(&mut *tx).await?;
@@ -411,6 +436,11 @@ async fn delete_me(
     let (archived, mut slugs): (Vec<Uuid>, Vec<String>) =
         rows.into_iter().map(|r| (r.0, r.1)).unzip();
     slugs.extend(site_slugs); // 據點換了擁有者 / 已關閉：公開快取副本一併清掉
+                              // 個人清單的收件資訊（採購單另有自己的快照）；組織清單的地址是據點地址，保留
+    sqlx::query("DELETE FROM shipping_addresses WHERE wishlist_id IN (SELECT id FROM wishlists WHERE owner_id = $1 AND org_id IS NULL)")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     crate::wishlists::release_pledged(&mut tx, &archived).await?; // 別人捐在這些清單上、尚未達標的點數退回各自錢包
                                                                   // F-08：取消他人清單上的 reserved 捐助並回補（purchased / delivered 已履行，保留）。鎖序同 claims::apply：先 item（依 id）後 claim。
     sqlx::query("SELECT id FROM wishlist_items WHERE id IN (SELECT item_id FROM claims WHERE user_id = $1 AND status = 'reserved') ORDER BY id FOR UPDATE")
@@ -463,6 +493,7 @@ async fn delete_me(
         .bind(id).execute(&mut *tx).await?;
     let (at,): (chrono::DateTime<chrono::Utc>,) = sqlx::query_as(
         "UPDATE users SET display_name = '已刪除的使用者', email = NULL, avatar_key = NULL, bio = NULL, birthday = NULL, notification_prefs = '{}'::jsonb,
+                handle = NULL, totp_secret = NULL, totp_enabled_at = NULL, totp_last_step = NULL,
                 gift_likes = '{}', gift_dislikes = '{}', interests = '{}', birth_year = NULL, cover_preset = NULL, cover_image_key = NULL,
                 deleted_at = now(), anonymized_at = now() WHERE id = $1 AND deleted_at IS NULL RETURNING anonymized_at")
         .bind(id).fetch_one(&mut *tx).await?;
