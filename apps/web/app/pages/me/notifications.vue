@@ -11,14 +11,19 @@ const CATS = ['all', 'account', 'gifts', 'social'] as const
 const cat = computed(() => CATS.find(c => c === route.query.category) ?? 'all')
 const items = ref<any[]>([]), cursor = ref<string | null>(null)
 const loading = ref(true), more = ref(false), err = ref('')
+// 快速切分頁時請求會重疊：只套用最後一次發出的請求，載入旗標也由它收尾
+let loadSeq = 0
 async function load(next = false, quiet = false) {
-  if (next) more.value = true; else if (!quiet) loading.value = true
+  const seq = ++loadSeq
+  more.value = next
+  if (!next && !quiet) loading.value = true
   err.value = ''
   try {
     const r = await api('/me/notifications', { query: { limit: 20, ...(cat.value !== 'all' ? { category: cat.value } : {}), ...(next && cursor.value ? { before: cursor.value } : {}) } })
+    if (seq !== loadSeq) return
     items.value = next ? [...items.value, ...r.items] : r.items
     cursor.value = r.next_cursor; unread.value = r.unread
-  } catch (e) { err.value = errMsg(e) } finally { loading.value = false; more.value = false }
+  } catch (e) { if (seq === loadSeq) err.value = errMsg(e) } finally { if (seq === loadSeq) loading.value = more.value = false }
 }
 async function open(n: any) {
   if (!n.read_at) {

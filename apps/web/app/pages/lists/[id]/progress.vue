@@ -11,19 +11,20 @@ const w = ref<any>(null)
 const orders = ref<any>(null)
 const err = ref(''), loading = ref(true), updatedAt = ref('')
 const slug = computed(() => w.value?.slug)
-let tm: any, countdown: any
+let tm: any, countdown: any, gone = false
 const left = ref(0)
 
 // SSE 重抓與操作後重抓可能重疊：只套用最後一次發出的請求，避免較早的回應晚到而蓋掉新狀態
 let loadSeq = 0
 async function load() {
+  if (gone) return // 卸載後（例如操作完成才回來）不再重抓、不重開計時器
   const seq = ++loadSeq
   try {
     if (!w.value) w.value = (await api(`/wishlists/${id}`)).wishlist
     const dash = await api(`/wishlists/${id}/dashboard`)
     // 採購單進度：只有含眾籌品項才需要；失敗不影響其他區塊（鎖定時 data 為 null，只有彙總）
     const ord = (dash.items || []).some((i: any) => i.funding_mode === 'crowdfund') ? await api(`/wishlists/${id}/orders`).catch(() => null) : null
-    if (seq !== loadSeq) return
+    if (gone || seq !== loadSeq) return
     d.value = dash; orders.value = ord
     updatedAt.value = new Date().toLocaleTimeString(dl.value)
     err.value = ''
@@ -34,8 +35,9 @@ function startCountdown() {
   clearInterval(countdown)
   if (!d.value?.surprise_locked || !d.value.unlock_at) return
   const end = Date.parse(d.value.unlock_at)
-  const f = () => { left.value = end - Date.now(); if (left.value <= 0) { clearInterval(countdown); load() } } // 解鎖後自動重載
-  f(); countdown = setInterval(f, 1000)
+  // 解鎖後自動重載；延遲 5 秒：用戶端時鐘比伺服器快時，重抓仍是鎖定中，立刻重載會無限連打
+  const f = () => { left.value = end - Date.now(); if (left.value <= 0) { clearInterval(countdown); clearTimeout(tm); tm = setTimeout(load, 5000) } }
+  countdown = setInterval(f, 1000); f() // 先建 interval，f 內的 clearInterval 才停得掉
 }
 const days = computed(() => Math.floor(left.value / 864e5))
 const hms = computed(() => { const s = Math.max(0, Math.floor(left.value / 1000)) % 86400; return t('lists.progress.hms', { h: Math.floor(s / 3600), m: Math.floor(s % 3600 / 60), s: s % 60 }) })
@@ -43,7 +45,7 @@ const hms = computed(() => { const s = Math.max(0, Math.floor(left.value / 1000)
 // SSE 事件合併重取（debounce 500ms）
 const { status } = useWishlistEvents(slug, () => { clearTimeout(tm); tm = setTimeout(load, 500) })
 onMounted(load)
-onBeforeUnmount(() => { clearTimeout(tm); clearInterval(countdown) })
+onBeforeUnmount(() => { gone = true; clearTimeout(tm); clearInterval(countdown) })
 
 const locked = computed(() => !!d.value?.surprise_locked)
 const claimsByItem = computed(() => {

@@ -16,15 +16,19 @@ const { data, error, refresh } = await useAsyncData(
 )
 // 「載入更多」接在第一頁後面；重抓時清掉
 const extra = ref<any[]>([]), extraNext = ref<number | null | undefined>(undefined), busy = ref(false), moreErr = ref(false)
+let moreSeq = 0 // 換篩選 / 重抓後，進行中的「載入更多」結果作廢
+watch([kind, data], () => { moreSeq++; busy.value = false; moreErr.value = false })
 watch(data, () => { extra.value = []; extraNext.value = undefined })
 const list = computed(() => [...(data.value?.wishlists ?? []), ...extra.value])
 const next = computed(() => extraNext.value !== undefined ? extraNext.value : data.value?.next_page ?? null)
 async function more() {
+  const seq = moreSeq
   busy.value = true; moreErr.value = false
   try {
     const r = await $fetch<any>(`${apiBase}/api/v1/public/wishlists`, { query: { page: next.value, type: kind.value || undefined } })
+    if (seq !== moreSeq) return
     extra.value = [...extra.value, ...r.wishlists]; extraNext.value = r.next_page
-  } catch { moreErr.value = true } finally { busy.value = false }
+  } catch { if (seq === moreSeq) moreErr.value = true } finally { if (seq === moreSeq) busy.value = false }
 }
 </script>
 
