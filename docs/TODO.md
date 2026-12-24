@@ -39,7 +39,7 @@
 - [ ] Dokploy 管理員啟用 **2FA**；確認管理介面（3000）只透過 SSH 通道進入。
 - [ ] **SSH 22 加固**：限來源 IP、僅金鑰登入、關閉密碼登入、fail2ban。注意**不要動外層防火牆既有規則**（Docker 已發布 80/443/3000，靠它擋住）。
 - [ ] 確認 80／443／3000 不可從公網直連（目前只驗證了 8080，見驗證紀錄 §5.3）。
-- [ ] 外部監控與告警：~~打 `/readyz` 的外部探測~~（`.github/workflows/uptime.yml`，每 5 分鐘，WAF 生效後才算完成）；5xx 比率、p95 延遲、磁碟（含 WAL／備份）、記憶體、容器重啟次數、Tunnel 狀態、寄信佇列積壓、逾期捐助未釋放數量。
+- [ ] 外部監控與告警：打 `/readyz` 的外部探測（`apps/uptime` 的 Cloudflare Worker，每 5 分鐘；部署、設 secret 並收到測試告警與恢復信後才算完成，見 `docs/deploy-runbook.md` §7；之後移除 `uptime.yml` 的 schedule）；5xx 比率、p95 延遲、磁碟（含 WAL／備份）、記憶體、容器重啟次數、Tunnel 狀態、寄信佇列積壓、逾期捐助未釋放數量。
 - [ ] `cloudflared` 容器確認 restart policy 為 always；Tunnel 掉線告警（Tunnel 是單點，掛掉全站不可達）。
 - [ ] 記錄並設定提醒：GHCR 讀取 PAT 的**到期日**；R2 S3 Token 若有到期日也一併記錄（到期會讓重新部署／上傳突然失敗）。
 - [ ] VPS 記憶體實測：`free -h`（DB、Dokploy、cloudflared、後端同機執行）。

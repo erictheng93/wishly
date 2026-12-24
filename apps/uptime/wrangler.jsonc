@@ -1,0 +1,13 @@
+{
+  // 外部監控（/readyz）。設定與驗證步驟見 docs/deploy-runbook.md §7。
+  "name": "wishly-uptime",
+  "main": "index.mjs",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // 不寫 id：首次部署時 wrangler 自動建立。只存「已告警中」旗標。
+  "kv_namespaces": [{ "binding": "STATE" }],
+  "send_email": [{ "name": "EMAIL" }],
+  "observability": { "enabled": true }
+}

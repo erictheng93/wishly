@@ -136,15 +136,16 @@ ssh root@<VPS>
 
 ## 7. 外部監控（/readyz）
 
-`.github/workflows/uptime.yml` 每 5 分鐘帶 `X-Monitor-Key` 打 `https://api.wishly.tw/readyz`，連續 3 次失敗就讓 workflow 失敗，GitHub 寄信告警。`/readyz` 會查 DB，所以對外用 WAF 封鎖，只放行帶金鑰的請求。Dokploy 的內部探針直連容器、不經 Cloudflare，不受影響。
+主要監控是 Cloudflare Worker `wishly-uptime`（`apps/uptime`，Cron 每 5 分鐘）：帶 `X-Monitor-Key` 打 `https://api.wishly.tw/readyz`，連續 3 次失敗寄一封告警信，恢復時再寄一封（寄件人 `uptime@wishly.tw`）。`/readyz` 會查 DB，所以對外用 WAF 封鎖，只放行帶金鑰的請求。Dokploy 的內部探針直連容器、不經 Cloudflare，不受影響。`.github/workflows/uptime.yml` 僅作備援。
 
 **一次性設定（依序做；金鑰不要貼給任何人或代理程式）：**
 
-1. 在自己的終端機產生金鑰，同時存進 GitHub secret 並複製到剪貼簿（不會印在螢幕上）：
+1. 在自己的終端機產生金鑰，同時存進 GitHub secret 並複製到剪貼簿（不會印在螢幕上），再貼進密碼管理器：
    ```sh
    openssl rand -hex 32 | tr -d '\n' | tee >(pbcopy) | gh secret set MONITOR_KEY -R erictheng93/wishly
    ```
-2. Cloudflare → wishly.tw → Security → WAF → Custom rules → Create rule，名稱 `block-public-readyz`，Edit expression 貼上（把 `<KEY>` 換成剪貼簿內容），Action 選 **Block**：
+   已經設過但手邊沒有原金鑰（GitHub secret 無法讀回）時，同樣用這行產生新金鑰，並同時更新三處：GitHub secret（這行已完成）、步驟 2 的 WAF 規則、步驟 4 的 Worker secret。三處改完之前的探測會回 403。
+2. Cloudflare → wishly.tw → Security → WAF → Custom rules → Create rule（已存在就 Edit），名稱 `block-public-readyz`，Edit expression 貼上（把 `<KEY>` 換成金鑰），Action 選 **Block**：
    ```
    (http.host eq "api.wishly.tw" and http.request.uri.path eq "/readyz" and not any(http.request.headers["x-monitor-key"][*] eq "<KEY>"))
    ```
@@ -153,11 +154,24 @@ ssh root@<VPS>
    curl -s -o /dev/null -w "%{http_code}\n" https://api.wishly.tw/readyz   # 403
    gh workflow run uptime   # 到 Actions 頁確認成功
    ```
-4. GitHub → Settings → Notifications → Actions：勾選 Email、「Only notify for failed workflows」。排程失敗的信寄給**最後修改排程的人**。
+4. 部署 Worker 並設兩個 secret（wrangler 用 `apps/web` 裝好的那份，先在 `apps/web` 跑過 `npm install`；未登入先 `wrangler login`）。首次部署會自動建立 KV；若 wrangler 把 KV id 寫回 `wrangler.jsonc`，一併提交。兩個 secret 照下面順序設：
+   ```sh
+   cd apps/uptime
+   ../web/node_modules/.bin/wrangler deploy
+   ../web/node_modules/.bin/wrangler secret put MONITOR_KEY   # 貼上金鑰
+   ../web/node_modules/.bin/wrangler secret put ALERT_TO      # 收件信箱（Email Routing 已驗證的目的地）；本 repo 公開，不可寫進檔案
+   ```
+5. 備援 workflow 的通知：GitHub → Settings → Notifications → Actions：勾選 Email、「Only notify for failed workflows」。排程失敗的信寄給**最後修改排程的人**。
 
-**收到告警時：**看失敗那次的訊息。403 = 金鑰與 WAF 規則不一致（換金鑰時兩邊要一起改）；503 = DB 連不到；000 / 52x = 伺服器或 Tunnel 掛了。
+**驗證 Worker：**
 
-**限制：**GitHub 排程常延遲 5–20 分鐘；repo 60 天沒有任何活動，排程會被自動停用（GitHub 會先寄信）。需要更即時的告警時改用 Better Stack 等專門服務。
+1. 看排程執行（在 `apps/uptime`）：`../web/node_modules/.bin/wrangler tail`，等下一個 5 分鐘整點，應看到一次成功的 scheduled 事件，沒有 `attempt` 警告。
+2. 測試告警：先確認原金鑰在密碼管理器，再把 Worker 的金鑰改錯：`echo wrong | ../web/node_modules/.bin/wrangler secret put MONITOR_KEY`。約 6 分鐘內收到 HTTP 403 告警信（新部署的 Cron 最久可能要 15 分鐘生效）。
+3. 還原：`../web/node_modules/.bin/wrangler secret put MONITOR_KEY` 貼回原金鑰，下一輪收到恢復信。
+
+**收到告警時：**看信裡（或備援 workflow 失敗那次）的狀態碼。403 = 金鑰與 WAF 規則不一致（換金鑰時三處要一起改）；503 = DB 連不到；0（workflow 顯示 000）/ 52x = 伺服器或 Tunnel 掛了。
+
+**限制：**Worker 跑在 Cloudflare，Cloudflare 本身全面故障時不會告警。備援的 GitHub 排程實測間隔中位數約 7 小時（最長 26 小時），且 repo 60 天沒有任何活動會自動停用。
 
 ## 8. 整機恢復（VPS 掛掉或遺失）
 

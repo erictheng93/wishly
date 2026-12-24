@@ -8,7 +8,7 @@ on:
     - cron: "0 1 * * 1"
 permissions:
   contents: read
-# PR 連推只跑最新一次；main 每個 commit 各自一組（group 含 sha），不會互相取消。
+# PR 連推只跑最新一次；main 每個 commit 各自一組（group 含 sha），不會互相取消（唯一例外是 mutate job，見該處）。
 # PR job 只碰 runner 內的 service container 與 artifact，不推映像、不寫外部服務、不存快取，中途取消不留髒資料。
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
@@ -52,22 +52,35 @@ jobs:
     needs: changes
     if: github.event_name != 'schedule' && needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with: { toolchain: "1.100.1", components: "rustfmt, clippy" }
       - run: cargo fmt --manifest-path apps/api/Cargo.toml --check
       - run: python3 scripts/test_coverage.py && python3 scripts/test_mutate.py && python3 scripts/test_autodeploy.py
-      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
-        with: { tool: "cargo-audit@0.22.2" }
-      - run: sh scripts/audit-api.sh
+      - run: node --test apps/uptime/index.test.mjs
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: apps/api, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: cargo clippy --manifest-path apps/api/Cargo.toml --all-targets -- -D warnings
+  api-audit:
+    # 每週排程也會跑：沒有 push 時仍能發現新公告
+    needs: changes
+    if: needs.changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with: { toolchain: "1.100.1" }
+      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        with: { tool: "cargo-audit@0.22.2" }
+      - run: sh scripts/audit-api.sh
   api-test:
     needs: changes
     if: github.event_name != 'schedule' && needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       db:
         image: postgis/postgis:16-3.6@sha256:bdd9351e706076260ac21552cd9c1bed01582e69a902b1b5843f83fa0b4c5a9c
@@ -111,13 +124,18 @@ jobs:
           path: apps/api/target/coverage.json
   mutate:
     # 突變測試量測的是測試強度，不擋 publish-image；失敗仍會讓 run 標紅。依 mutate.py 的順序連續切片分到多台機器。
-    # 8 片：單片約 4–5 分鐘仍短於 api-test，整個 run 17 個 job，留空間給同時跑的另一個 PR（免費方案上限 20）。
+    # 8 片：單片約 4–5 分鐘仍短於 api-test。整個 run 最多同時 17 個 job，免費方案上限 20。
+    # main 連推時同一片只跑最新 commit（舊的取消，ci-ok 在 push 時不視為失敗）；其他事件以 run_id 分組，互不影響。
     needs: changes
     if: github.event_name != 'schedule' && needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix: { shard: [1, 2, 3, 4, 5, 6, 7, 8] }
+    concurrency:
+      group: mutate-${{ github.event_name == 'push' && 'main' || github.run_id }}-${{ matrix.shard }}
+      cancel-in-progress: true
     services:
       db:
         image: postgis/postgis:16-3.6@sha256:bdd9351e706076260ac21552cd9c1bed01582e69a902b1b5843f83fa0b4c5a9c
@@ -156,6 +174,7 @@ jobs:
     needs: changes
     if: github.event_name != 'schedule' && needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -171,6 +190,7 @@ jobs:
     needs: changes
     if: github.event_name != 'schedule' && needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults: { run: { working-directory: apps/web } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -190,6 +210,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults: { run: { working-directory: apps/web } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -264,13 +285,17 @@ jobs:
   ci-ok:
     permissions: {}
     # 唯一需要設為 required 的檢查：被跳過（純文件）視為通過，任何失敗或取消視為失敗。
+    # 例外：push 時 mutate 被較新 commit 取代而取消，不算失敗。
     if: always() && github.event_name != 'schedule'
-    needs: [changes, api-lint, api-test, mutate, image, web, web-audit, tauri-audit, e2e]
+    needs: [changes, api-lint, api-audit, api-test, mutate, image, web, web-audit, tauri-audit, e2e]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
-      - run: echo ok
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -e --arg event "$GITHUB_EVENT_NAME" 'to_entries | all(.value.result as $r
+            | $r == "success" or $r == "skipped" or ($r == "cancelled" and .key == "mutate" and $event == "push"))'
   publish-image:
     # main 的測試全綠後才推 GHCR（映像維持 Private；標籤為 commit SHA，Dokploy 以 SHA 部署與回滾）。
     # Dokploy 拉映像需用 GitHub PAT 登入 GHCR（見 docs/deploy-runbook.md）。純文件的 commit 不發佈（映像內容不變）。
@@ -278,8 +303,9 @@ jobs:
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.api == 'true'
       && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
-    needs: [changes, api-lint, api-test, image, web, e2e]
+    needs: [changes, api-lint, api-audit, api-test, image, web, e2e]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions: { contents: read, packages: write }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
