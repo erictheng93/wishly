@@ -79,7 +79,7 @@ CI 會執行 Rust fmt／clippy（warnings 視為錯誤）、依賴 audit 與覆�
 
 前端曾以 fork 修補 `braces`／`node-forge`，現已改回上游版本（理由見 [apps/web/patches/README.md](apps/web/patches/README.md)）。回歸測試 `tests/dependencySecurity.test.ts` 驗證惡意 RSA DigestAlgorithm 被拒絕。
 
-Mutation 可在 Mac／Linux 用 `scripts/mutate.sh --list` 選擇，例如 `scripts/mutate.sh cdn-account-delete`、`scripts/mutate.sh cdn-close-due`；需 Python 3、Rust 與可建立測試 DB 的 DATABASE_URL。runner 自動確認原版綠、停用單一行為後紅、還原後綠；CI 的獨立 `mutate` job 執行 `scripts/mutate.sh all` 並上傳 receipts／patch／logs（不擋 `publish-image`）。輸出保存於 `apps/api/target/mutations/`，請勿與相同 SQLx test path 的一般測試併跑。`python3 scripts/test_mutate.py` 不需要 DB，可驗證 runner 的分類與中斷還原。
+Mutation 可在 Mac／Linux 用 `scripts/mutate.sh --list` 選擇，例如 `scripts/mutate.sh cdn-account-delete`、`scripts/mutate.sh cdn-close-due`；需 Python 3、Rust 與可建立測試 DB 的 DATABASE_URL。runner 自動確認原版綠、停用單一行為後紅、還原後綠；CI 的獨立 `mutate` job 只在合併到 main 後執行 `scripts/mutate.sh all`（PR 不跑，改到鎖或併發 SQL 時請先在本機跑） 並上傳 receipts／patch／logs（不擋 `publish-image`）。輸出保存於 `apps/api/target/mutations/`，請勿與相同 SQLx test path 的一般測試併跑。`python3 scripts/test_mutate.py` 不需要 DB，可驗證 runner 的分類與中斷還原。
 
 ```sh
 cargo test --manifest-path apps/api/Cargo.toml    # 每個測試使用獨立資料庫（sqlx::test）
