@@ -386,6 +386,7 @@ async fn unfriend(
 ) -> R<StatusCode> {
     let (x, y) = pair(u.id, other);
     let mut tx = st.pool.begin().await?;
+    lock_pair(&mut tx, u.id, other).await?; // 與加摯友 / 接受邀請串行，否則非好友可能留在名單裡
     sqlx::query("DELETE FROM friendships WHERE user_a = $1 AND user_b = $2")
         .bind(x)
         .bind(y)
@@ -527,12 +528,21 @@ async fn invite_accept(
         return Err(AppError::NotFound); // 與無效邀請同一個回應
     }
     let created = befriend(&mut tx, u.id, inviter).await?;
-    let list = invite_list(&mut *tx, wid, inviter).await?;
+    let mut list = invite_list(&mut *tx, wid, inviter).await?;
     // 產品決定：接受 selected 清單的邀請即自動加入該清單名單
-    if let (Some(_), Some((_, _, vis))) = (wid, &list) {
+    if let Some((_, _, vis)) = &list {
         if vis == "selected" {
-            sqlx::query("INSERT INTO close_friends (owner_id, friend_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-                .bind(inviter).bind(u.id).execute(&mut *tx).await?;
+            // 名單已滿：仍成為好友，但回應不帶清單（看不到）
+            if !crate::close_friends::insert_capped(
+                &mut tx,
+                inviter,
+                u.id,
+                json!({"via": "invite"}),
+            )
+            .await?
+            {
+                list = None;
+            }
         }
     }
     let friend = friend_json(&mut tx, u.id, inviter).await?;

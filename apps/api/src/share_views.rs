@@ -72,15 +72,6 @@ fn geo(headers: &HeaderMap, trusted: bool) -> (Option<String>, Option<String>) {
     )
 }
 
-/// 限流 key：IPv6 取 /64（單一用戶端通常握有整個 /64，逐位址計數形同沒限流）
-fn ip_key(ip: std::net::IpAddr) -> String {
-    // IPv4-mapped（雙堆疊 socket）要先還原，否則所有 IPv4 訪客會共用同一個 /64 鍵
-    match ip.to_canonical() {
-        std::net::IpAddr::V4(v) => v.to_string(),
-        std::net::IpAddr::V6(v) => format!("{:x}/64", u128::from(v) >> 64),
-    }
-}
-
 struct Row {
     slug: String,
     visitor_id: Option<uuid::Uuid>,
@@ -178,10 +169,8 @@ async fn record(
         .trim();
     let lua = ua.to_ascii_lowercase();
     // 爬蟲、空 UA、範例清單、格式不符的 slug（char(10)）、無法解析的 IP（inet 欄位）都不寫入
-    let Ok(addr) = ip.parse::<std::net::IpAddr>() else {
-        return Ok(StatusCode::NO_CONTENT);
-    };
-    if ua.is_empty()
+    if ip.parse::<std::net::IpAddr>().is_err()
+        || ua.is_empty()
         || BOTS.iter().any(|b| lua.contains(b))
         || slug.starts_with("demo")
         || !crate::validate::slug_ok(&slug)
@@ -191,8 +180,11 @@ async fn record(
     // 超限仍回 204 但不寫入：每 IP 60/分，另對單一清單全域 600/分（擋分散來源灌水）。
     // 已被灌入的髒資料不會自動清除（紀錄永久保存），需人工查詢處理。
     // 計數在程序內（ratelimit::allow_local）：重啟歸零、多實例各算各的；這只擋灌水，不是安全邊界。
-    if !crate::ratelimit::allow_local(&format!("share_view:{}", ip_key(addr)), 60, 60)
-        || !crate::ratelimit::allow_local(&format!("share_view_slug:{slug}"), 600, 60)
+    if !crate::ratelimit::allow_local(
+        &format!("share_view:{}", crate::ratelimit::ip_key(&ip)),
+        60,
+        60,
+    ) || !crate::ratelimit::allow_local(&format!("share_view_slug:{slug}"), 600, 60)
     {
         return Ok(StatusCode::NO_CONTENT);
     }
@@ -278,14 +270,5 @@ mod tests {
         assert!(!host_ok("localhost"));
         assert!(!host_ok("1.2.3.4"));
         assert!(!host_ok("a b.com"));
-    }
-
-    #[test]
-    fn ipv6_keyed_by_64() {
-        let a: std::net::IpAddr = "2001:db8:1:2::1".parse().unwrap();
-        let b: std::net::IpAddr = "2001:db8:1:2:ffff::9".parse().unwrap();
-        assert_eq!(ip_key(a), ip_key(b));
-        assert_eq!(ip_key("1.2.3.4".parse().unwrap()), "1.2.3.4");
-        assert_eq!(ip_key("::ffff:1.2.3.4".parse().unwrap()), "1.2.3.4");
     }
 }

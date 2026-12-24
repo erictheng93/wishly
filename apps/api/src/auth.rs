@@ -83,6 +83,7 @@ pub(crate) async fn new_session(
     ua: Option<&str>,
     ip: &str,
     method: &str,
+    verified_hash: Option<&str>,
 ) -> Result<String, AppError> {
     let mut tx = pool.begin().await?;
     let blocked: bool = sqlx::query_scalar(
@@ -98,6 +99,20 @@ pub(crate) async fn new_session(
             "ACCOUNT_BLOCKED",
             "帳號已停權，請聯絡客服",
         ));
+    }
+    // 密碼登入：Argon2 在交易外驗證，期間密碼可能已重設 / 變更並撤銷全部 session。
+    // 持 users 列鎖重核雜湊（重設與改密碼都先取這把鎖），不同就照密碼錯誤回應。
+    if let Some(hash) = verified_hash {
+        let same: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM auth_identities WHERE user_id=$1 AND provider='email' AND password_hash=$2)",
+        )
+        .bind(user_id)
+        .bind(hash)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !same {
+            return Err(crate::auth_ext::bad_credentials());
+        }
     }
     let mut b = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut b);
@@ -443,7 +458,12 @@ pub(crate) async fn otp_gate(
     if !crate::ratelimit::allow_pool(pool, &format!("otp_soft:{purpose}:{email}"), 3, 3600).await? {
         require_captcha(turnstile_token, ip).await?;
     }
-    crate::ratelimit::cooldown(pool, &format!("otp_gap:{purpose}:{ip}:{email}"), 60).await
+    crate::ratelimit::cooldown(
+        pool,
+        &format!("otp_gap:{purpose}:{}:{email}", crate::ratelimit::ip_key(ip)),
+        60,
+    )
+    .await
 }
 
 /// Turnstile 驗證；缺 / 錯 token 回 403 CAPTCHA_REQUIRED（前端據此顯示人機驗證）。
@@ -476,7 +496,13 @@ async fn otp_request(
     Peer(ip): Peer,
     Json(r): Json<EmailReq>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
-    crate::ratelimit::check_pool(&st.pool, &format!("otp_req:{ip}"), 20, 3600).await?;
+    crate::ratelimit::check_pool(
+        &st.pool,
+        &format!("otp_req:{}", crate::ratelimit::ip_key(&ip)),
+        20,
+        3600,
+    )
+    .await?;
     let email = norm_email(&r.email)?;
     otp_gate(&st.pool, "login", &email, &ip, r.turnstile_token.as_deref()).await?;
     let id = issue_otp(&st.pool, &email, "login", None, None).await?;
@@ -524,9 +550,10 @@ pub(crate) async fn consume_otp_scoped(
     }
     // 帶 challenge_id：只驗那一張、只套單張嘗試上限，他人亂猜 email 級額度也擋不了本人。
     // 沒帶（後台代寄的重設信、登入中綁定 Email）：只能驗未綁定的挑戰，每 (email, 用途) 每小時最多 10 次嘗試；不跨用途。
+    // 綁定挑戰的嘗試不計入（否則陌生人能擋掉本人的代寄重設碼）；總猜測次數仍有界：每張 5 次、每 (email, 用途) 每小時 20 張。
     // 匿名端點發出的挑戰一律綁定 id，他人不帶 id 亂猜碰不到本人那張。
     if challenge.is_none() {
-        let tries: i64 = sqlx::query_scalar("SELECT coalesce(sum(attempts),0)::bigint FROM otp_challenges WHERE email=$1 AND purpose=$2 AND created_at > now() - interval '1 hour'")
+        let tries: i64 = sqlx::query_scalar("SELECT coalesce(sum(attempts),0)::bigint FROM otp_challenges WHERE email=$1 AND purpose=$2 AND NOT bound AND created_at > now() - interval '1 hour'")
             .bind(email).bind(purpose).fetch_one(&mut *tx).await?;
         if tries >= 10 {
             return Err(rate_limited(600));
@@ -587,6 +614,7 @@ pub(crate) async fn session_response(
     method: &str,
     uid: Uuid,
     is_new: bool,
+    verified_hash: Option<&str>,
 ) -> Result<Response, AppError> {
     let token = new_session(
         pool,
@@ -596,6 +624,7 @@ pub(crate) async fn session_response(
             .and_then(|v| v.to_str().ok()),
         ip,
         method,
+        verified_hash,
     )
     .await?;
     let u = user_json(pool, uid).await?;
@@ -613,13 +642,19 @@ async fn otp_verify(
     headers: HeaderMap,
     Json(r): Json<VerifyReq>,
 ) -> Result<Response, AppError> {
-    crate::ratelimit::check_pool(&st.pool, &format!("otp_ver:{ip}"), 30, 3600).await?;
+    crate::ratelimit::check_pool(
+        &st.pool,
+        &format!("otp_ver:{}", crate::ratelimit::ip_key(&ip)),
+        30,
+        3600,
+    )
+    .await?;
     let email = norm_email(&r.email)?;
     consume_otp(&st.pool, &email, &r.code, "login", r.challenge_id).await?;
     let name = email.split('@').next().unwrap_or("user");
     let (uid, is_new) =
         upsert_identity(&st.pool, "email", &email, Some(&email), name, None).await?;
-    session_response(&st.pool, &headers, &ip, "otp", uid, is_new).await
+    session_response(&st.pool, &headers, &ip, "otp", uid, is_new, None).await
 }
 
 // ---------- logout / me ----------
@@ -1706,6 +1741,7 @@ async fn oauth_callback(
             .and_then(|v| v.to_str().ok()),
         &ip,
         &provider,
+        None,
     )
     .await;
     let token = match login {
@@ -1792,7 +1828,7 @@ async fn native_exchange(
     if !crate::config::ct_eq(expect.as_bytes(), challenge.as_bytes()) {
         return Err(invalid());
     }
-    session_response(&st.pool, &headers, &ip, "native", uid, false).await
+    session_response(&st.pool, &headers, &ip, "native", uid, false, None).await
 }
 
 /// 原生殼綁定的最後一步：link_code + PKCE verifier + 發起 ticket 的同一個 Bearer session，才寫入 auth_identities。

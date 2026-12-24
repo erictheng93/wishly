@@ -390,3 +390,30 @@ async fn migration_0067_merges_and_privatizes(pool: PgPool) {
         assert_eq!(vis(w).await, "private");
     }
 }
+
+/// 解除好友要先取 pair lock：與加摯友交錯時，名單不可留下非好友。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn unfriend_waits_on_pair_lock(pool: PgPool) {
+    let a = user(&pool, "A").await;
+    let b = user(&pool, "B").await;
+    befriend(&pool, a.id, b.id).await;
+    // 模擬進行中的加摯友：持 pair lock、已寫入名單、未提交
+    let mut add = pool.begin().await.unwrap();
+    wishly_api::friends::lock_pair_for_test(&mut add, a.id, b.id).await;
+    sqlx::query("INSERT INTO close_friends (owner_id, friend_id) VALUES ($1, $2)")
+        .bind(a.id)
+        .bind(b.id)
+        .execute(&mut *add)
+        .await
+        .unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *add)
+        .await
+        .unwrap();
+    let (p, tok, uri) = (pool.clone(), b.token.clone(), format!("/friends/{}", a.id));
+    let del = tokio::spawn(async move { req(&p, "DELETE", &uri, &tok, None).await.0 });
+    common::wait_for_blocked(&pool, pid, 1).await;
+    add.commit().await.unwrap();
+    assert_eq!(del.await.unwrap(), StatusCode::NO_CONTENT);
+    assert_eq!(n_close(&pool).await, 0);
+}

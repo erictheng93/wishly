@@ -227,6 +227,7 @@
       "loadMore": "加载更多审核记录"
     },
     "mfa": {
+      "reauthText": "为了安全，设置两步验证前请先确认身份。",
       "title": "两步验证",
       "enabledPrompt": "请输入验证器 App 显示的 6 位数验证码。",
       "intro": "激活后，每次登录后台都要再输入验证器 App（Google Authenticator、1Password 等）上的 6 位数验证码。",
