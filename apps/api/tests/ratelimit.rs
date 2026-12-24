@@ -102,6 +102,19 @@ async fn report_limits(pool: PgPool) {
     common::assert_all_reconciled(&pool).await;
 }
 
+/// 匿名檢舉的 24 小時冷卻以 /64 認人：同一 /64 換位址不可重複檢舉同一清單。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn report_cooldown_keys_ipv6_by_64(pool: PgPool) {
+    let a = app(&pool);
+    common::quantity_wishlist(&pool, "RlRepV6001", 0, 5).await;
+    let post = |ip| call_with_ip(&a, report("RlRepV6001"), Some(ip));
+    assert_eq!(post("[2001:db8:1:2::1]").await.0, StatusCode::CREATED);
+    assert_eq!(
+        post("[2001:db8:1:2::2]").await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
 #[sqlx::test(migrations = "../../db/migrations")]
 async fn report_known_reporter_duplicate_returns_same_id(pool: PgPool) {
     let a = app(&pool);
