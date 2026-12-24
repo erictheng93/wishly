@@ -59,6 +59,20 @@ async fn lock_timeout_maps_to_503(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../db/migrations")]
+async fn deadlock_and_serialization_failure_map_to_503(pool: PgPool) {
+    for code in ["40P01", "40001"] {
+        let e = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '{code}'; END $$"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap_err();
+        let res = wishly_api::error::AppError::Db(e).into_response();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE, "{code}");
+    }
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
 async fn staff_read_statement_timeout_maps_to_503(pool: PgPool) {
     // 以 50ms 取代 8 秒；timeout 只作用於該交易，歸還後連線不受影響
     let mut tx = wishly_api::staff_db::begin_read_with(&pool, "50ms")

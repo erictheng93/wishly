@@ -18,7 +18,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 pub fn routes() -> Router<AppState> {
@@ -494,7 +494,7 @@ impl Prod {
             "recipients": self.recipients, "occasions": self.occasions, "interests": self.interests, "active": self.active, "sort_order": self.sort_order,
             "created_at": self.created_at, "updated_at": self.updated_at })
     }
-    async fn merge(&mut self, m: &Map<String, Value>, pool: &PgPool) -> R<()> {
+    async fn merge(&mut self, m: &Map<String, Value>, conn: &mut PgConnection) -> R<()> {
         if let Some(Some(t)) = text(m, "title", 120, true)? {
             self.title = t;
         }
@@ -539,7 +539,7 @@ impl Prod {
                 let ok: bool =
                     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM brands WHERE id=$1)")
                         .bind(id)
-                        .fetch_one(pool)
+                        .fetch_one(conn)
                         .await?;
                 if !ok {
                     return Err(AppError::invalid("/brand_id", "NOT_FOUND", "品牌不存在"));
@@ -615,7 +615,8 @@ async fn create_product(
         created_at: Utc::now(),
         updated_at: Utc::now(),
     };
-    p.merge(&m, &st.pool).await?;
+    let mut tx = st.pool.begin().await?;
+    p.merge(&m, &mut tx).await?;
     for (bad, k) in [
         (p.title.is_empty(), "title"),
         (p.price_amount < 0, "price_amount"),
@@ -625,7 +626,6 @@ async fn create_product(
             return Err(AppError::invalid(&format!("/{k}"), "REQUIRED", "必填"));
         }
     }
-    let mut tx = st.pool.begin().await?;
     let row: Prod = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "INSERT INTO catalog_products (ref, brand_id, title, spec, note, price_amount, image_key, image_status, product_url, recipients, occasions, interests, active, sort_order)
          VALUES ($1,$2,$3,$4,$5,$6,$7, CASE WHEN $7::text IS NULL THEN 'none' ELSE 'ready' END::image_status,$8,$9,$10,$11,$12,$13) RETURNING {PCOLS}")))
@@ -661,7 +661,7 @@ async fn patch_product(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(AppError::NotFound)?;
-    p.merge(&m, &st.pool).await?;
+    p.merge(&m, &mut tx).await?;
     let row: Prod = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "UPDATE catalog_products SET brand_id=$2, title=$3, spec=$4, note=$5, price_amount=$6, image_key=$7,
                 image_status=CASE WHEN $7::text IS NULL THEN 'none' ELSE 'ready' END::image_status,

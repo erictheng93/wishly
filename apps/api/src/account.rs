@@ -362,6 +362,7 @@ async fn delete_me(
         .await?;
     // 組織據點不屬於個人：轉給其他 owner / coordinator（owner 優先、最早加入）；本人的成員資格停用；組織已無人可管理就關閉全部據點（保持公開）。
     // 鎖序 organizations(FOR UPDATE，依 id) → wishlists：與撤銷驗證、據點上線一致，必須先於任何 wishlists 更新。
+    // 清單列用 NO KEY UPDATE：實收持品項 / 認領鎖時 INSERT 要清單 KEY SHARE，FOR UPDATE 會與 grace_on_close 死結。
     // 鎖本人所屬的每個組織（不只擁有據點的）：同組織的管理者同時刪帳號會被序列化，後者看得到前者已停用的成員資格。
     let site_orgs: Vec<Uuid> = sqlx::query_scalar(
         "SELECT org_id FROM org_members WHERE user_id = $1 AND disabled_at IS NULL
@@ -372,7 +373,7 @@ async fn delete_me(
         .execute(&mut *tx)
         .await?;
     let mut site_slugs: Vec<String> = sqlx::query_scalar(
-        "WITH s AS (SELECT id, org_id FROM wishlists WHERE owner_id = $1 AND org_id IS NOT NULL AND deleted_at IS NULL ORDER BY id FOR UPDATE)
+        "WITH s AS (SELECT id, org_id FROM wishlists WHERE owner_id = $1 AND org_id IS NOT NULL AND deleted_at IS NULL ORDER BY id FOR NO KEY UPDATE)
          UPDATE wishlists w SET owner_id = r.uid FROM s
            JOIN LATERAL (SELECT m.user_id AS uid FROM org_members m JOIN users mu ON mu.id = m.user_id AND mu.deleted_at IS NULL AND mu.blocked_at IS NULL
                           WHERE m.org_id = s.org_id AND m.disabled_at IS NULL AND m.role IN ('owner', 'coordinator') AND m.user_id <> $1
@@ -392,7 +393,7 @@ async fn delete_me(
                      WHERE w.org_id = ANY($1) AND w.deleted_at IS NULL AND w.status IN ('draft', 'active')
                        AND NOT EXISTS (SELECT 1 FROM org_members m JOIN users mu ON mu.id = m.user_id AND mu.deleted_at IS NULL AND mu.blocked_at IS NULL
                                         WHERE m.org_id = w.org_id AND m.disabled_at IS NULL AND m.role IN ('owner', 'coordinator'))
-                     ORDER BY w.id FOR UPDATE OF w)
+                     ORDER BY w.id FOR NO KEY UPDATE OF w)
          UPDATE wishlists SET status = 'closed', site_status = 'closed', event_paused_at = NULL, closed_at = COALESCE(wishlists.closed_at, now())
            FROM o WHERE wishlists.id = o.id RETURNING wishlists.id, wishlists.slug::text, o.status = 'active'")
         .bind(&site_orgs).fetch_all(&mut *tx).await?;

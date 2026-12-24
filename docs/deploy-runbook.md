@@ -78,7 +78,7 @@ NUXT_PUBLIC_TURNSTILE_SITE_KEY=0x4AAAAAAFYJ9opHhXnE6Dt_ npm run deploy
 
 ## 4. 回滾
 
-- **後端**：Dokploy 保留前一個部署版本，可一鍵切回。確認新 migration 與舊版相容後才回滾。
+- **後端**：Dokploy 保留前一個部署版本，可一鍵切回。確認新 migration 與舊版相容後才回滾。只有含 `set_ignore_missing`（本次修正）之後建置的映像，才能在較新的資料庫上啟動，更舊的映像會以 `VersionMissing` 中止；且 schema 必須保持向下相容。
 - **前端**：Cloudflare Pages 部署紀錄切回前一版。
 - **資料**：只能靠備份，見 §6。
 

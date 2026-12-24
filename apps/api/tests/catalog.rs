@@ -429,3 +429,29 @@ async fn public_products_include_interests(pool: PgPool) {
     let (_, _, v) = call(&pool, "GET", "/public/catalog/products", &[], None).await;
     assert_eq!(v["products"][0]["interests"], json!(["coffee"]));
 }
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn patch_product_needs_only_one_pool_connection(pool: PgPool) {
+    let s = staff(&pool, "營運").await;
+    let bid = brand(&pool, "b1", true).await;
+    product(&pool, "cup-1", None, 100, true).await;
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM catalog_products")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let one = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(2))
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let (st, _, v) = call(
+        &one,
+        "PATCH",
+        &format!("/admin/catalog/products/{id}"),
+        &ck(&s.token),
+        Some(json!({"brand_id": bid})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+}

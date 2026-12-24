@@ -113,6 +113,14 @@ pub struct AppState {
     pub pool: PgPool,
 }
 
+/// 正式啟動用的 migrator。容許資料庫裡有本版不認得的較新 migration，才能回滾到舊映像；
+/// 前提是 schema 保持向下相容。
+pub fn migrator() -> sqlx::migrate::Migrator {
+    let mut m = sqlx::migrate!("../../db/migrations");
+    m.set_ignore_missing(true);
+    m
+}
+
 /// Q11：搶同一列的交易（認捐、認捐點數、改捐助狀態）等鎖最多 2 秒；逾時 55P03 由 error.rs 轉 503 + Retry-After，
 /// 不讓排隊的請求占著連線把連線池拖垮。遷移與背景工作不走這裡。
 pub async fn begin_contended(pool: &PgPool) -> Result<points::Tx<'static>, sqlx::Error> {
