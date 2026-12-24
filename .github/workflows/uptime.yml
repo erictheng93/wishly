@@ -1,7 +1,8 @@
 name: uptime
 # 外部探測 /readyz（含 DB）。失敗 → 這個 workflow 失敗 → GitHub 寄信給最後修改排程的人。
 # /readyz 對外由 Cloudflare WAF 封鎖，只放行帶 X-Monitor-Key 的請求（值 = secrets.MONITOR_KEY）。
-# shortcut: GitHub 排程常延遲 5–20 分鐘、repo 60 天無活動會自動停用；需要分鐘級告警時改用 Better Stack 等專門服務。
+# 主要監控是 apps/uptime 的 Cloudflare Worker，這裡僅作備援：排程雖設 5 分鐘，實測間隔中位數約 7 小時（最長 26 小時）。
+# Worker 部署並驗證後可移除 schedule、只留 workflow_dispatch。repo 60 天無活動時排程也會自動停用。
 on:
   schedule:
     - cron: "*/5 * * * *"
