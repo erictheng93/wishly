@@ -157,3 +157,13 @@ async fn crowdfunding_checks_reject_invalid_money_and_lifecycle_shapes(pool: PgP
     assert_eq!(state, (100, 0, "open".into(), 0));
     common::assert_all_reconciled(&pool).await;
 }
+
+/// 回滾到舊映像：資料庫裡有本版沒有的較新 migration，啟動時的 migrator 仍要成功。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn older_binary_starts_on_newer_schema(pool: PgPool) {
+    sqlx::query("INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (999999, 'future', true, ''::bytea, 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    wishly_api::migrator().run(&pool).await.unwrap();
+}

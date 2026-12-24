@@ -199,6 +199,8 @@ fn staff_only(u: &CurrentUser) -> Result<(), AppError> {
 /// 產生新密鑰（未啟用前可重複呼叫覆寫）；回傳 base32 與 otpauth URI 供 QR code。
 async fn totp_setup(u: CurrentUser, State(st): State<AppState>) -> Result<Json<Value>, AppError> {
     staff_only(&u)?;
+    // 被盜的 session 不可綁上竊賊自己的驗證器
+    crate::identities::require_fresh_session(&st.pool, u.session_id).await?;
     let mut secret = [0u8; 20];
     rand::thread_rng().fill_bytes(&mut secret);
     let email: Option<Option<String>> = sqlx::query_scalar(
@@ -269,6 +271,7 @@ async fn totp_enable(
     Json(r): Json<CodeReq>,
 ) -> Result<Json<Value>, AppError> {
     staff_only(&u)?;
+    crate::identities::require_fresh_session(&st.pool, u.session_id).await?;
     accept_code(&st, u.id, &r.code, true).await?;
     let codes = new_recovery_codes(&st, u.id).await?;
     mark_session(&st, &u, &ip, "auth.mfa_enabled").await?;
@@ -504,6 +507,11 @@ async fn change_password(
     }
     let new = crate::auth_ext::hash_blocking(r.new_password).await?;
     let mut tx = st.pool.begin().await?;
+    // 與 new_session 串行：舊密碼的登入要嘛先提交（下面一併撤銷），要嘛重核到新雜湊
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
     // 以舊雜湊為條件：驗證期間被重設 / 解除綁定就不覆寫
     let n = sqlx::query("UPDATE auth_identities SET password_hash=$3 WHERE user_id=$1 AND provider='email' AND password_hash=$2")
         .bind(u.id).bind(&old).bind(&new).execute(&mut *tx).await?.rows_affected();

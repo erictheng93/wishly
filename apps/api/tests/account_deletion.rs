@@ -272,3 +272,66 @@ async fn account_delete_graces_other_claims_only_on_lists_not_already_closed(poo
     assert_eq!(notified, [(Some(claims[0].to_string()),)]);
     assert_all_reconciled(&pool).await;
 }
+
+/// 刪帳號清掉個人清單的收件資訊、handle、TOTP 與失敗登入紀錄；組織清單的地址保留。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn account_delete_clears_addresses_handle_and_mfa(pool: PgPool) {
+    let u = user(&pool, "u").await;
+    let other = user(&pool, "o").await;
+    let org_id = org(&pool, u.id, "verified").await;
+    member(&pool, org_id, other.id, "owner").await;
+    let site = general_site(&pool, org_id, u.id, "active").await;
+    let mine = wishlist(&pool, u.id, ListOpts::default()).await;
+    let archived = wishlist(&pool, u.id, ListOpts::default()).await;
+    sqlx::query("UPDATE wishlists SET status='archived', closed_at=now() WHERE id=$1")
+        .bind(archived.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM shipping_addresses WHERE wishlist_id = ANY($1)")
+        .bind(vec![mine.id, archived.id, site.id])
+        .execute(&pool)
+        .await
+        .unwrap();
+    for w in [mine.id, archived.id, site.id] {
+        sqlx::query("INSERT INTO shipping_addresses (wishlist_id, recipient_name_enc, phone_enc, address_enc) VALUES ($1,'x','x','x')")
+            .bind(w).execute(&pool).await.unwrap();
+    }
+    sqlx::query("UPDATE users SET handle='gone_soon', totp_secret='x', totp_enabled_at=now(), totp_last_step=1 WHERE id=$1")
+        .bind(u.id).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO totp_recovery_codes (user_id, code_hash) VALUES ($1,'x')")
+        .bind(u.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO login_failures (email, ip) SELECT email, '1.1.1.1' FROM users WHERE id=$1",
+    )
+    .bind(u.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let r = call(
+        &pool,
+        "DELETE",
+        "/me",
+        &ck(&u.token),
+        Some(json!({"confirm": "DELETE"})),
+    )
+    .await;
+    assert_eq!(r.0, StatusCode::OK, "{}", r.2);
+    let kept: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT wishlist_id FROM shipping_addresses")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, vec![site.id]);
+    let left: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM users WHERE id=$1 AND (handle IS NOT NULL OR totp_secret IS NOT NULL OR totp_enabled_at IS NOT NULL OR totp_last_step IS NOT NULL))
+              + (SELECT count(*) FROM totp_recovery_codes) + (SELECT count(*) FROM login_failures)",
+    )
+    .bind(u.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+}

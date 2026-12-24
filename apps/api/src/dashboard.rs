@@ -312,7 +312,10 @@ async fn events(
     Path(slug): Path<String>,
     parts: Parts,
 ) -> Result<Response, AppError> {
-    let slot = SseSlot::acquire(crate::config::client_ip(&parts, crate::config::get()))?;
+    let slot = SseSlot::acquire(crate::ratelimit::ip_key(&crate::config::client_ip(
+        &parts,
+        crate::config::get(),
+    )))?;
     let w: Option<(Uuid, String, Uuid, String)> = sqlx::query_as(
         "SELECT id, moderation_status::text, owner_id, visibility::text FROM wishlists
           WHERE slug = $1::bpchar AND deleted_at IS NULL AND status IN ('active', 'closed')

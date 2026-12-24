@@ -210,7 +210,7 @@ async fn concurrent_opposite_merges_no_deadlock(pool: PgPool) {
     let (r1, r2) = tokio::join!(merge(&pool, &st.token, a, b), merge(&pool, &st.token, b, a));
     let mut codes = [r1.0.as_u16(), r2.0.as_u16()];
     codes.sort();
-    if codes.contains(&500) {
+    if codes.iter().any(|c| *c >= 500) {
         wait_until("deadlock statistic", || async {
             deadlocks().await > before
         })

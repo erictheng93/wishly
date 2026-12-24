@@ -694,3 +694,32 @@ async fn regenerate_recovery_waits_on_user_row_lock(pool: PgPool) {
         .unwrap();
     assert_eq!(n, 10);
 }
+
+/// 綁定驗證器須近期驗證過身分：舊 session（被偷的 cookie）不可 setup / enable。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn totp_enrolment_requires_fresh_session(pool: PgPool) {
+    let s = common::staff_unverified(&pool, "ops").await;
+    sqlx::query("UPDATE sessions SET created_at = now() - interval '1 hour' WHERE user_id=$1")
+        .bind(s.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (path, body) in [
+        ("/auth/mfa/totp/setup", None),
+        ("/auth/mfa/totp/enable", Some(json!({"code": "000000"}))),
+    ] {
+        let r = call(&pool, "POST", path, &ck(&s.token), body).await;
+        assert_eq!(
+            (r.0.as_u16(), r.2["code"].as_str()),
+            (403, Some("REAUTH_REQUIRED")),
+            "{path}"
+        );
+    }
+    sqlx::query("UPDATE sessions SET reauth_at = now() WHERE user_id=$1")
+        .bind(s.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let r = call(&pool, "POST", "/auth/mfa/totp/setup", &ck(&s.token), None).await;
+    assert_eq!(r.0, 200);
+}

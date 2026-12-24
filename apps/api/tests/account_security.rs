@@ -595,3 +595,72 @@ async fn login_success_clears_lockout_but_keeps_failures_for_analytics(pool: PgP
     );
     common::assert_all_reconciled(&pool).await;
 }
+
+/// 超長 email 在任何寫入前就回一般的帳密錯誤（login_failures 保留一年）。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn login_rejects_overlong_email_before_writing(pool: PgPool) {
+    let email = format!("{}@example.com", "a".repeat(300));
+    let r = common::call(
+        &pool,
+        "POST",
+        "/auth/login",
+        &[],
+        Some(json!({"email": email, "password": "bad-password"})),
+    )
+    .await;
+    assert_eq!(
+        (r.0, r.2["code"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("INVALID_CREDENTIALS"))
+    );
+    let n: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM login_failures) + (SELECT count(*) FROM rate_limits)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(n, 0);
+}
+
+/// IPv6 在同一 /64 內換位址不可繞過限流：登入鎖定與匿名 OTP 的每 IP 額度都以 /64 計。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn ipv6_rotation_within_64_shares_limits(pool: PgPool) {
+    let app = common::test_app(&pool);
+    let post = |path: &'static str, host: u32, body: Value| {
+        let app = app.clone();
+        async move {
+            let ip = format!("[2001:db8:1:2::{host:x}]");
+            let req = common::request("POST", &format!("/api/v1{path}"), &[], Some(body));
+            common::call_request(&app, with_peer(req, Some(&ip)))
+                .await
+                .0
+        }
+    };
+    let login = json!({"email": "v6@example.com", "password": "bad-password"});
+    for i in 1..=5 {
+        // 第 4 次起要 Turnstile；測試環境不驗證時仍回 401 / 403，只看最後是否鎖定
+        post("/auth/login", i, login.clone()).await;
+    }
+    let keys: Vec<String> = sqlx::query_scalar("SELECT DISTINCT ip FROM login_failures")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(keys.len(), 1, "{keys:?}");
+    assert!(keys[0].ends_with("/64"), "{keys:?}");
+    for i in 0..20 {
+        post(
+            "/auth/otp/request",
+            i,
+            json!({"email": format!("u{i}@example.com")}),
+        )
+        .await;
+    }
+    assert_eq!(
+        post(
+            "/auth/otp/request",
+            99,
+            json!({"email": "last@example.com"})
+        )
+        .await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}

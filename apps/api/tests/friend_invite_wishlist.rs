@@ -298,3 +298,44 @@ async fn invite_create_rate_limited_per_user(pool: PgPool) {
     // 另一位使用者不受影響
     assert_eq!(invite(&pool, &b.token, None).await.0, StatusCode::CREATED);
 }
+
+/// 名單已滿 200：仍成為好友，但不加入名單、回應不帶清單；未滿時寫稽核。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn selected_list_invite_respects_close_friends_limit(pool: PgPool) {
+    let a = common::user(&pool, "A").await;
+    let b = common::user(&pool, "B").await;
+    let c = common::user(&pool, "C").await;
+    let l = list(&pool, a.id, "selected").await;
+    let (_, inv) = invite(&pool, &a.token, Some(l.id)).await;
+    let t = token(&inv);
+    assert_eq!(accept(&pool, &b.token, &t).await.0, StatusCode::OK);
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE action='close_friends.add' AND actor_id=$1 AND entity_id=$2",
+    )
+    .bind(a.id)
+    .bind(b.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audits, 1);
+    sqlx::query(
+        "WITH u AS (INSERT INTO users (display_name) SELECT 'f' FROM generate_series(1, 199) RETURNING id)
+         INSERT INTO close_friends (owner_id, friend_id) SELECT $1, id FROM u",
+    )
+    .bind(a.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (s, v) = accept(&pool, &c.token, &t).await;
+    assert_eq!((s, &v["wishlist"]), (StatusCode::OK, &Value::Null), "{v}");
+    let (n, friends): (i64, bool) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM close_friends WHERE owner_id=$1),
+                EXISTS(SELECT 1 FROM friendships WHERE user_a=LEAST($1,$2) AND user_b=GREATEST($1,$2))",
+    )
+    .bind(a.id)
+    .bind(c.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((n, friends), (200, true));
+}

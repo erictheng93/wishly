@@ -1540,3 +1540,33 @@ async fn public_status_lists_topup_methods(pool: PgPool) {
     );
 }
 // card_enabled=false 的 422 未測：config 是全域單例（config::init），測試內無法變動。
+
+/// 使用者把自己拿到的付款表單（簽章有效、沒有 RtnCode）POST 回 webhook：400，訂單不動、額度不釋放。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn own_payment_form_replayed_to_webhooks_changes_nothing(pool: PgPool) {
+    let u = aged_user(&pool, "儲值者").await;
+    let (_, _, v) = order(&pool, &u.token, 500, "card").await;
+    let fields: Vec<(String, String)> = v["payment"]["fields"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+        .collect();
+    let no = trade_no(&pool, v["topup"]["id"].as_str().unwrap()).await;
+    assert_eq!(
+        post_form(&pool, "ecpay", &fields).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(status_of(&pool, &no).await, "pending");
+    // 取號通知端點要求取號成功碼，同一份表單只回 OK、不寫入
+    info_post(&pool, &fields).await;
+    assert_eq!(status_of(&pool, &no).await, "pending");
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM topups WHERE payment_info IS NOT NULL"
+        )
+        .await,
+        0
+    );
+}

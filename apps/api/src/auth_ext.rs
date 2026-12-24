@@ -207,7 +207,13 @@ async fn register(
     crate::ratelimit::Peer(ip): crate::ratelimit::Peer,
     Json(r): Json<RegisterReq>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
-    crate::ratelimit::check_pool(&st.pool, &format!("otp_req:{ip}"), 20, 3600).await?;
+    crate::ratelimit::check_pool(
+        &st.pool,
+        &format!("otp_req:{}", crate::ratelimit::ip_key(&ip)),
+        20,
+        3600,
+    )
+    .await?;
     let email = norm_email(&r.email)?;
     check_pw(&r.password)?;
     let name = r.display_name.trim();
@@ -245,7 +251,13 @@ async fn register_verify(
     headers: HeaderMap,
     Json(r): Json<CodeReq>,
 ) -> Result<Response, AppError> {
-    crate::ratelimit::check_pool(&st.pool, &format!("otp_ver:{ip}"), 30, 3600).await?;
+    crate::ratelimit::check_pool(
+        &st.pool,
+        &format!("otp_ver:{}", crate::ratelimit::ip_key(&ip)),
+        30,
+        3600,
+    )
+    .await?;
     let email = norm_email(&r.email)?;
     let (pw, name) = consume_otp(&st.pool, &email, &r.code, "register", r.challenge_id).await?;
     let (Some(pw), Some(name)) = (pw, name) else {
@@ -264,10 +276,10 @@ async fn register_verify(
         ));
     }
     tx.commit().await?;
-    session_response(&st.pool, &headers, &ip, "register", uid, is_new).await
+    session_response(&st.pool, &headers, &ip, "register", uid, is_new, None).await
 }
 
-fn bad_credentials() -> AppError {
+pub(crate) fn bad_credentials() -> AppError {
     AppError::problem(401, "INVALID_CREDENTIALS", "Email 或密碼錯誤")
 }
 
@@ -311,10 +323,16 @@ async fn login(
     Json(r): Json<LoginReq>,
 ) -> Result<Response, AppError> {
     let email = r.email.trim().to_lowercase();
+    // 超長 email 不可能是帳號：在任何寫入前擋下（login_failures 保留一年）
+    if email.len() > 254 {
+        return Err(bad_credentials());
+    }
     let headers = parts.headers.clone();
     let ip = crate::config::client_ip(&parts, crate::config::get());
+    // 鎖定與計數用（IPv6 /64）；Turnstile、session 與稽核仍用完整 IP
+    let ip_key = crate::ratelimit::ip_key(&ip);
     // 已鎖定的流量只讀，不寫入失敗紀錄或全站計數
-    let counts = login_failure_counts(&st.pool, &email, &ip).await?;
+    let counts = login_failure_counts(&st.pool, &email, &ip_key).await?;
     if login_locked(counts) {
         return Err(crate::auth::rate_limited(300));
     }
@@ -339,14 +357,14 @@ async fn login(
     // 請求中途被取消時預約 30 秒後失效，不再計入鎖定，也不算進分析。
     let fid: i64 = {
         let mut tx = crate::begin_contended(&st.pool).await?;
-        for (namespace, key) in [("login_email", &email), ("login_ip", &ip)] {
+        for (namespace, key) in [("login_email", &email), ("login_ip", &ip_key)] {
             sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))")
                 .bind(namespace)
                 .bind(key)
                 .execute(&mut *tx)
                 .await?;
         }
-        let counts = login_failure_counts(&mut *tx, &email, &ip).await?;
+        let counts = login_failure_counts(&mut *tx, &email, &ip_key).await?;
         if login_locked(counts) {
             return Err(crate::auth::rate_limited(300));
         }
@@ -358,13 +376,14 @@ async fn login(
             "INSERT INTO login_failures (email, ip, pending_until) VALUES ($1,$2, now() + interval '30 seconds') RETURNING id",
         )
         .bind(&email)
-        .bind(&ip)
+        .bind(&ip_key)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
         fid
     };
     let pw = r.password;
+    let verified_hash = hash.clone();
     let verified = argon_run(move || {
         let real = hash.as_deref();
         let good = verify_pw(&pw, real.unwrap_or(&DUMMY_HASH)); // 無帳號 / 無密碼也跑一次
@@ -395,7 +414,16 @@ async fn login(
         .bind(fid)
         .execute(&st.pool)
         .await?;
-    session_response(&st.pool, &headers, &ip, "password", uid, false).await
+    session_response(
+        &st.pool,
+        &headers,
+        &ip,
+        "password",
+        uid,
+        false,
+        verified_hash.as_deref(),
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -409,7 +437,13 @@ async fn reset_request(
     crate::ratelimit::Peer(ip): crate::ratelimit::Peer,
     Json(r): Json<ResetReq>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
-    crate::ratelimit::check_pool(&st.pool, &format!("otp_req:{ip}"), 20, 3600).await?;
+    crate::ratelimit::check_pool(
+        &st.pool,
+        &format!("otp_req:{}", crate::ratelimit::ip_key(&ip)),
+        20,
+        3600,
+    )
+    .await?;
     let email = norm_email(&r.email)?;
     crate::auth::otp_gate(&st.pool, "reset", &email, &ip, r.turnstile_token.as_deref()).await?;
     let exists: bool = sqlx::query_scalar(
@@ -443,7 +477,13 @@ async fn reset_confirm(
     crate::ratelimit::Peer(ip): crate::ratelimit::Peer,
     Json(r): Json<ResetConfirm>,
 ) -> Result<StatusCode, AppError> {
-    crate::ratelimit::check_pool(&st.pool, &format!("otp_ver:{ip}"), 30, 3600).await?;
+    crate::ratelimit::check_pool(
+        &st.pool,
+        &format!("otp_ver:{}", crate::ratelimit::ip_key(&ip)),
+        30,
+        3600,
+    )
+    .await?;
     let email = norm_email(&r.email)?;
     check_pw(&r.new_password)?;
     consume_otp(&st.pool, &email, &r.code, "reset", r.challenge_id).await?;
