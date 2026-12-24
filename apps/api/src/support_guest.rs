@@ -40,7 +40,13 @@ async fn request_link(
     Json(b): Json<AccessRequest>,
 ) -> Result<StatusCode, AppError> {
     let ip = crate::config::client_ip(&parts, crate::config::get());
-    ratelimit::check_pool(&st.pool, &format!("support_access_ip:{ip}"), 30, 3600).await?;
+    ratelimit::check_pool(
+        &st.pool,
+        &format!("support_access_ip:{}", ratelimit::ip_key(&ip)),
+        30,
+        3600,
+    )
+    .await?;
     crate::auth::require_captcha(b.turnstile_token.as_deref(), &ip).await?;
     let email = contact_email(&b.email)?;
     let (proof, hash) = new_token();
@@ -107,7 +113,13 @@ async fn exchange(
     Json(b): Json<ExchangeRequest>,
 ) -> Result<Json<Value>, AppError> {
     let ip = crate::config::client_ip(&parts, crate::config::get());
-    ratelimit::check_pool(&st.pool, &format!("support_exchange_ip:{ip}"), 60, 3600).await?;
+    ratelimit::check_pool(
+        &st.pool,
+        &format!("support_exchange_ip:{}", ratelimit::ip_key(&ip)),
+        60,
+        3600,
+    )
+    .await?;
     let (token, hash) = new_token();
     let changed = sqlx::query(
         "UPDATE support_requests SET guest_proof_hash = NULL, guest_proof_until = NULL,

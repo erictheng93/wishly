@@ -1,4 +1,4 @@
-//! 最小 Postgres 固定視窗限流 + 每小時清除 task（idempotency_keys 24h、rate_limits 2 天、login_failures 365 天）。
+//! 最小 Postgres 固定視窗限流 + 每小時清除 task（idempotency_keys 24h、rate_limits / otp_challenges 2 天、login_failures 365 天）。
 use crate::error::AppError;
 use sqlx::PgPool;
 
@@ -119,6 +119,19 @@ pub async fn allow_pool(
     Ok(hit(pool, HIT_SQL_ASYNC, key, limit, window_secs).await?.0)
 }
 
+/// 限流 key 用的 IP：IPv6 取 /64（單一用戶端通常握有整個 /64，逐位址計數形同沒限流）。
+/// 只用於限流；稽核、sessions.ip 與 Turnstile 仍用完整 IP。非 IP（"unknown"）原樣回傳。
+pub fn ip_key(ip: &str) -> String {
+    let Ok(addr) = ip.parse::<std::net::IpAddr>() else {
+        return ip.to_string();
+    };
+    // IPv4-mapped（雙堆疊 socket）要先還原，否則所有 IPv4 訪客會共用同一個 /64 鍵
+    match addr.to_canonical() {
+        std::net::IpAddr::V4(v) => v.to_string(),
+        std::net::IpAddr::V6(v) => format!("{:x}/64", u128::from(v) >> 64),
+    }
+}
+
 /// 程序內固定視窗限流（不寫 DB）：只用於「超限就略過副作用」的高頻、低風險場景（分享頁瀏覽紀錄）。
 /// 與 `allow` 同口徑（視窗起點對齊 epoch），但計數只在本程序：重啟歸零、多實例時各算各的。
 /// 低規主機上每次瀏覽省下兩次 upsert（與其 WAL、索引與 autovacuum 成本），IP 也不再落到 rate_limits。
@@ -169,6 +182,10 @@ pub async fn cleanup(pool: &PgPool) -> Result<(), sqlx::Error> {
         .execute(pool)
         .await?;
     sqlx::query("DELETE FROM rate_limits WHERE window_start < now() - interval '2 days'")
+        .execute(pool)
+        .await?;
+    // OTP 挑戰最長只回看 1 小時（發送上限與嘗試次數），效期 10 分鐘；含待設定的密碼雜湊，不久留
+    sqlx::query("DELETE FROM otp_challenges WHERE created_at < now() - interval '2 days'")
         .execute(pool)
         .await?;
     // 鎖定只看 15 分鐘內，但營運分析最長查 365 天；超出分析範圍的紀錄才清除
@@ -276,7 +293,16 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Peer {
 
 #[cfg(test)]
 mod local_tests {
-    use super::allow_local;
+    use super::{allow_local, ip_key};
+
+    #[test]
+    fn ipv6_keyed_by_64() {
+        assert_eq!(ip_key("2001:db8:1:2::1"), ip_key("2001:db8:1:2:ffff::9"));
+        assert_ne!(ip_key("2001:db8:1:2::1"), ip_key("2001:db8:1:3::1"));
+        assert_eq!(ip_key("1.2.3.4"), "1.2.3.4");
+        assert_eq!(ip_key("::ffff:1.2.3.4"), "1.2.3.4");
+        assert_eq!(ip_key("unknown"), "unknown");
+    }
 
     #[test]
     fn allow_local_counts_per_key() {

@@ -1734,3 +1734,135 @@ async fn grant_waiting_on_wallet_rechecks_account_deleted_by_absorb(pool: PgPool
     assert_eq!(balance(&pool, u).await, 0, "已刪帳號不可被入點");
     assert_eq!(r.0, StatusCode::NOT_FOUND, "{}", r.2);
 }
+
+async fn password_account(pool: &PgPool) -> (Uuid, String, String) {
+    use argon2::{
+        password_hash::{rand_core::OsRng, SaltString},
+        Argon2, PasswordHasher,
+    };
+    let u = common::user(pool, "pw").await;
+    let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id=$1")
+        .bind(u.id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let h = Argon2::default()
+        .hash_password(b"correct-horse", &SaltString::generate(&mut OsRng))
+        .unwrap()
+        .to_string();
+    sqlx::query("INSERT INTO auth_identities (user_id, provider, provider_uid, email, password_hash) VALUES ($1,'email',$2,$2,$3)")
+        .bind(u.id).bind(&email).bind(h).execute(pool).await.unwrap();
+    (u.id, u.token, email)
+}
+
+/// 舊密碼已通過 Argon2、正要建 session 時密碼被重設（重設持 users 列鎖）：不可簽發 session。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn password_login_rechecks_hash_after_concurrent_reset(pool: PgPool) {
+    let _slot = RACE_SLOTS.acquire().await.unwrap();
+    let (uid, _, email) = password_account(&pool).await;
+    let app = app(AppState { pool: pool.clone() });
+    let (mut reset, pid) = gate(&pool, "users", uid).await;
+    let login = send(
+        &app,
+        (
+            "POST",
+            "/auth/login".to_string(),
+            vec![],
+            Some(json!({"email": email, "password": "correct-horse"})),
+        ),
+    );
+    blocked(
+        &pool,
+        pid,
+        "FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
+        1,
+    )
+    .await;
+    sqlx::query("UPDATE auth_identities SET password_hash='new' WHERE user_id=$1")
+        .bind(uid)
+        .execute(&mut *reset)
+        .await
+        .unwrap();
+    reset.commit().await.unwrap();
+    let r = finish(login).await;
+    assert_eq!(
+        r.0,
+        StatusCode::UNAUTHORIZED,
+        "舊密碼不可在重設後建立 session"
+    );
+    assert_eq!(r.2["code"], "INVALID_CREDENTIALS");
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions WHERE user_id=$1")
+        .bind(uid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 1, "只剩測試植入的 session");
+}
+
+/// 改密碼必須先取 users 列鎖，才能與 new_session 的重核串行。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn change_password_serializes_on_the_users_row(pool: PgPool) {
+    let _slot = RACE_SLOTS.acquire().await.unwrap();
+    let (uid, token, _) = password_account(&pool).await;
+    let app = app(AppState { pool: pool.clone() });
+    let (gate, pid) = gate(&pool, "users", uid).await;
+    let change = send(
+        &app,
+        (
+            "POST",
+            "/me/password".to_string(),
+            common::ck(&token),
+            Some(json!({"current_password":"correct-horse","new_password":"battery-staple"})),
+        ),
+    );
+    blocked(&pool, pid, "SELECT id FROM users WHERE id=$1 FOR UPDATE", 1).await;
+    gate.commit().await.unwrap();
+    assert_eq!(finish(change).await.0, StatusCode::NO_CONTENT);
+}
+
+/// 刪帳號要把本人與贊助者的錢包一次依 id 鎖齊：先鎖本人（id 較大）再鎖贊助者（id 較小）會與採購單更新死結。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn account_delete_locks_wallets_in_id_order(pool: PgPool) {
+    let _slot = RACE_SLOTS.acquire().await.unwrap();
+    let donor = common::user(&pool, "donor").await;
+    let donor_wallet = grant(&pool, donor.id).await;
+    let owner = common::user(&pool, "owner").await;
+    let owner_wallet = grant(&pool, owner.id).await;
+    assert!(donor_wallet < owner_wallet, "uuid v7 依建立順序遞增");
+    // 本人餘額歸零才可刪
+    sqlx::query("UPDATE point_lots SET remaining_points=0 WHERE wallet_id=$1")
+        .bind(owner_wallet)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE point_wallets SET balance=0 WHERE id=$1")
+        .bind(owner_wallet)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let wl = list(&pool, owner.id).await;
+    let item = funding(&pool, wl, 500).await;
+    let app = app(AppState { pool: pool.clone() });
+    pledge(&app, item, &donor.token, 100).await;
+    let (gate, pid) = gate(&pool, "point_wallets", donor_wallet).await;
+    let d = send(
+        &app,
+        (
+            "DELETE",
+            "/me".to_string(),
+            common::ck(&owner.token),
+            Some(json!({"confirm":"DELETE"})),
+        ),
+    );
+    common::wait_for_blocked(&pool, pid, 1).await;
+    let mut probe = pool.begin().await.unwrap();
+    let free = sqlx::query("SELECT id FROM point_wallets WHERE id=$1 FOR NO KEY UPDATE NOWAIT")
+        .bind(owner_wallet)
+        .execute(&mut *probe)
+        .await;
+    assert!(free.is_ok(), "等較小 id 的錢包時不可已持有本人錢包");
+    probe.rollback().await.unwrap();
+    gate.commit().await.unwrap();
+    assert_eq!(finish(d).await.0, StatusCode::OK);
+    assert_eq!(balance(&pool, donor.id).await, 1000, "贊助應退回");
+}

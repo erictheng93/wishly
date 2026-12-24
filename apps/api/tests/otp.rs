@@ -558,3 +558,22 @@ async fn locale_zh_cn_accepted(pool: PgPool) {
     assert_eq!(loc, "zh-CN");
     assert_eq!(patch("zh-XX").await, 422);
 }
+
+/// 陌生人猜綁定挑戰的次數不可擋掉本人的代寄（未綁定）重設碼。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn bound_attempts_do_not_block_unbound_code(pool: PgPool) {
+    let hash = wishly_api::auth::code_hash("123456", &wishly_api::config::get().otp_pepper);
+    for (bound, attempts) in [(true, 5_i16), (true, 5), (false, 0)] {
+        sqlx::query("INSERT INTO otp_challenges (email, code_hash, purpose, expires_at, bound, attempts) VALUES ('staff-reset@example.com',$1,'login',now()+interval '10 minutes',$2,$3)")
+            .bind(&hash).bind(bound).bind(attempts).execute(&pool).await.unwrap();
+    }
+    let r = call(
+        &pool,
+        "POST",
+        "/auth/otp/verify",
+        &[],
+        Some(json!({"email": "staff-reset@example.com", "code": "123456"})),
+    )
+    .await;
+    assert_eq!(r.0, StatusCode::OK, "{}", r.2);
+}

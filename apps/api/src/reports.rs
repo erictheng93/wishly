@@ -175,7 +175,13 @@ async fn create_org(
         }
     }
     let ip = crate::config::client_ip(&parts, crate::config::get());
-    ratelimit::check_pool(&st.pool, &format!("report_ip:{ip}"), 10, 3600).await?;
+    ratelimit::check_pool(
+        &st.pool,
+        &format!("report_ip:{}", ratelimit::ip_key(&ip)),
+        10,
+        3600,
+    )
+    .await?;
     verify_turnstile(crate::config::get(), b.turnstile_token.as_deref(), &ip).await?;
     if user.is_none() && guest.is_none() {
         ratelimit::cooldown(&st.pool, &format!("report_org:{oid}:{ip}"), 86400).await?;
@@ -242,7 +248,13 @@ async fn create(
         }
     }
     let ip = crate::config::client_ip(&parts, crate::config::get());
-    ratelimit::check_pool(&st.pool, &format!("report_ip:{ip}"), 10, 3600).await?;
+    ratelimit::check_pool(
+        &st.pool,
+        &format!("report_ip:{}", ratelimit::ip_key(&ip)),
+        10,
+        3600,
+    )
+    .await?;
     verify_turnstile(crate::config::get(), b.turnstile_token.as_deref(), &ip).await?;
     if user.is_none() && guest.is_none() {
         // 匿名檢舉者以 IP 近似「同一檢舉者」：同清單 24 小時 1 筆

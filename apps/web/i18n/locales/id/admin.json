@@ -221,6 +221,7 @@
       "loadMore": "Muat lebih banyak catatan audit"
     },
     "mfa": {
+      "reauthText": "Demi keamanan, konfirmasi identitas sebelum menyiapkan verifikasi dua langkah.",
       "title": "Verifikasi dua langkah",
       "enabledPrompt": "Masukkan kode 6 digit yang ditampilkan aplikasi autentikator.",
       "intro": "Setelah diaktifkan, setiap kali masuk ke panel admin kamu harus memasukkan kode 6 digit dari aplikasi autentikator (Google Authenticator, 1Password, dll.).",

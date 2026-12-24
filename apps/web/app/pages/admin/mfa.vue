@@ -10,13 +10,14 @@ const setup = ref<{ secret: string, otpauth_uri: string } | null>(null)
 const code = ref(''), busy = ref(false), err = ref('')
 const recovery = ref(false), codes = ref<string[] | null>(null)
 const otp = ref<{ focus: () => void }>()
+const needReauth = ref(false) // 綁定驗證器須近期驗證過身分
 const enabled = computed(() => !!user.value?.mfa_enabled)
 const next = computed(() => { const r = String(route.query.redirect || ''); return r.startsWith('/admin') && r !== '/admin/mfa' ? r : '/admin' })
 
 async function start() {
   busy.value = true; err.value = ''
   try { setup.value = await api('/auth/mfa/totp/setup', { method: 'POST' }); nextTick(() => otp.value?.focus()) }
-  catch (e) { err.value = errMsg(e) } finally { busy.value = false }
+  catch (e: any) { if (e.code === 'REAUTH_REQUIRED') needReauth.value = true; else err.value = errMsg(e) } finally { busy.value = false }
 }
 async function submit() {
   if (busy.value || (recovery.value ? !code.value.trim() : code.value.length !== 6)) return
@@ -26,12 +27,17 @@ async function submit() {
     await fetchMe(true)
     if (r?.recovery_codes) { codes.value = r.recovery_codes; return } // 剛啟用：先讓使用者抄下備用碼
     await navigateTo(next.value)
-  } catch (e) { err.value = errMsg(e); code.value = ''; if (!recovery.value) otp.value?.focus() } finally { busy.value = false }
+  } catch (e: any) {
+    if (e.code === 'REAUTH_REQUIRED') needReauth.value = true; else err.value = errMsg(e)
+    code.value = ''; if (!recovery.value) otp.value?.focus()
+  } finally { busy.value = false }
 }
 async function regen() {
   busy.value = true; err.value = ''
   try { codes.value = (await api<any>('/auth/mfa/recovery-codes', { method: 'POST' })).recovery_codes } catch (e) { err.value = errMsg(e) } finally { busy.value = false }
 }
+// 驗證成功後：還沒拿到 QR 就接著設定，否則讓使用者輸入新的一組驗證碼
+function reauthDone() { needReauth.value = false; if (setup.value) otp.value?.focus(); else start() }
 const toggleRecovery = () => { recovery.value = !recovery.value; code.value = ''; err.value = '' }
 onMounted(() => { if (enabled.value) nextTick(() => otp.value?.focus()) })
 </script>
@@ -68,6 +74,7 @@ onMounted(() => { if (enabled.value) nextTick(() => otp.value?.focus()) })
         <CreatorOtpInput v-else ref="otp" v-model="code" @complete="submit" />
         <button class="c-btn primary block" :disabled="busy || (recovery ? !code.trim() : code.length !== 6)">{{ busy ? $t('admin.mfa.verifying') : enabled ? $t('admin.mfa.verify') : $t('admin.mfa.enable') }}</button>
       </form>
+      <CreatorReauth v-if="needReauth" :text="$t('admin.mfa.reauthText')" redirect="/admin/mfa" @done="reauthDone" @cancel="needReauth = false" />
       <p v-if="err" class="c-err" role="alert">{{ err }}</p>
       <p v-if="!enabled && !user?.mfa_required" class="c-mute"><NuxtLink to="/admin">{{ $t('admin.mfa.skip') }}</NuxtLink></p>
       <p v-if="enabled && !user?.mfa_verified && !codes" class="c-mute"><button type="button" class="mf-link" @click="toggleRecovery">{{ recovery ? $t('admin.mfa.useApp') : $t('admin.mfa.useRecovery') }}</button></p>

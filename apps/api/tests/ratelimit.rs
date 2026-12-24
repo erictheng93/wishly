@@ -172,7 +172,13 @@ async fn cleanup_removes_old_rows(pool: PgPool) {
     let u = common::user(&pool, "u").await;
     sqlx::query("INSERT INTO sessions (user_id, token_hash, expires_at) SELECT $1, decode(md5(age::text), 'hex'), now() - make_interval(days => age) FROM unnest(ARRAY[31, 29]) age")
         .bind(u.id).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO otp_challenges (email, code_hash, expires_at, created_at) SELECT 'a@x.com', 'h', now(), now() - make_interval(days => age) FROM unnest(ARRAY[3, 1]) age").execute(&pool).await.unwrap();
     ratelimit::cleanup(&pool).await.unwrap();
+    let otp: i64 = sqlx::query_scalar("SELECT count(*) FROM otp_challenges")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(otp, 1, "超過 2 天的 OTP 挑戰應清除");
     let (i, r, f, s): (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM idempotency_keys), (SELECT count(*) FROM rate_limits), (SELECT count(*) FROM login_failures), (SELECT count(*) FROM sessions)",
     )
