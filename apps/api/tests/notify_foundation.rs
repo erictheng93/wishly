@@ -727,7 +727,7 @@ async fn requeue_only_recent_non_address_failures(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(r, ("pending".into(), 0));
+    assert_eq!(r, ("pending".into(), 1), "不歸零，推播不重送");
     assert_eq!(row(&pool, bad).await.0, "failed");
     assert_eq!(row(&pool, old).await.0, "failed");
     let n: i64 =
@@ -1247,4 +1247,55 @@ async fn cancelled_primary_requeues_bundled_members(pool: PgPool) {
         ("pending", None),
         "成員放回 pending 由各自重驗"
     );
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn muted_primary_keeps_bundled_members(pool: PgPool) {
+    init();
+    let u = user(&pool, "u").await;
+    sqlx::query("UPDATE users SET notification_prefs='{\"email_gifts\": false}' WHERE id=$1")
+        .bind(u.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let wl = wishlist(&pool, u.id, ListOpts::default()).await;
+    let mut ids = vec![];
+    for t in ["甲", "乙"] {
+        let it = item(&pool, wl.id, t, 1).await;
+        ids.push(push(&pool, u.id, "claim.expired", json!({"item_id": it})).await);
+    }
+    notify::tick_at(&pool, noon()).await.unwrap();
+    notify::tick_at(&pool, noon()).await.unwrap();
+    let rows = [row(&pool, ids[0]).await, row(&pool, ids[1]).await];
+    assert_eq!(
+        rows.iter().filter(|r| r.3).count(),
+        1,
+        "站內不重複：{rows:?}"
+    );
+    assert_eq!(rows.iter().filter(|r| r.0 == "sent").count(), 1, "{rows:?}");
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn row_queued_earlier_in_tick_is_not_bundled_again(pool: PgPool) {
+    init();
+    let u = user(&pool, "u").await;
+    // 第一列還沒進站內、第二列已進站內：第一列先處理（寫站內、排寄送），第二列不可再把它併走
+    let first = push(&pool, u.id, "claim.expired", json!({})).await;
+    let second = push(&pool, u.id, "claim.expired", json!({})).await;
+    sqlx::query("UPDATE notifications SET scheduled_at = now() - interval '1 minute' WHERE id=$1")
+        .bind(first)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE notifications SET inbox_at = now(), inbox_title='t', inbox_link='/', inbox_body='b', inbox_category='gifts' WHERE id=$1")
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    notify::tick_at(&pool, noon()).await.unwrap();
+    for id in [first, second] {
+        let r = row(&pool, id).await;
+        // SMTP 不通：各寄各的兩列都停在 pending；被併走的列會是 sent（寄送結果會蓋掉 last_error）
+        assert_eq!(r.0, "pending", "不可又寄又被併：{r:?}");
+    }
 }
