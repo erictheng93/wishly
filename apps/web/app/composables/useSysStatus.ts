@@ -15,6 +15,8 @@ export function noteUnavailable(status: number, code?: string, retryAfter?: numb
 type PubStatus = { read_only: boolean, orgs_enabled?: boolean, charity_lists_enabled?: boolean, topup_methods?: string[], notices?: SysNotice[] }
 let statusP: Promise<PubStatus> | null = null
 export function fetchPublicStatus(apiBase: string) {
+  // SSR 不共用：模組層快取跨請求，而 Cloudflare Workers 在回應結束後不會再跑清除的 setTimeout，isolate 會一直沿用第一次（可能失敗）的結果
+  if (import.meta.server) return $fetch<PubStatus>(`${apiBase}/api/v1/public/status`)
   if (!statusP) {
     const p = $fetch<PubStatus>(`${apiBase}/api/v1/public/status`)
     statusP = p
