@@ -1,0 +1,26 @@
+# Throwaway benchmark: runs only on the bench/runners branch, never merged.
+name: bench
+on:
+  push:
+    branches: [bench/runners]
+permissions:
+  contents: read
+jobs:
+  warm:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 6 # leaves room for other repos on the account
+      matrix:
+        runner: [ubuntu-24.04]
+        state: [deps_only, warm]
+        command: [test, check]
+        rep: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - run: cp scripts/bench/warm.sh "$RUNNER_TEMP/warm.sh"
+      - run: >-
+          bash "$RUNNER_TEMP/warm.sh" apps/api/Cargo.toml wishly-api
+          a1422c4c134ddf2dd0ed89d5bfc0ecc76582801c 9687da5e8105eed6dc37c69485d341d5da7b1e60 ${{ matrix.state }} ${{ matrix.command }}
