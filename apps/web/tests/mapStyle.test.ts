@@ -7,9 +7,10 @@ describe('mapStyle', () => {
   })
   it('nlsc：WMTS 點陣圖磚與標示；不認得的值一律當 nlsc', async () => {
     for (const tiles of ['nlsc', '', 'xyz'] as MapTiles[]) {
-      const src = (await mapStyle(tiles, 'en')).sources.nlsc
+      const s = await mapStyle(tiles, 'en'), src = s.sources.nlsc
       expect(src).toMatchObject({ type: 'raster', tileSize: 256, maxzoom: 19, tiles: ['https://wmts.nlsc.gov.tw/wmts/EMAP8/default/GoogleMapsCompatible/{z}/{y}/{x}'] })
       expect((src as any).attribution).toContain('內政部國土測繪中心')
+      expect(s.layers).toMatchObject([{ type: 'raster', paint: { 'raster-saturation': -1 } }]) // 英文底圖也呈灰階
     }
   })
   it('pmtiles：來源、字型、sprite、標示與地名語言', async () => {

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Route } from '@playwright/test'
 import { loginBrowser, registerUser, sql, uid, watchProblems } from './helpers'
 
 const TILES = 'https://wmts.nlsc.gov.tw/**'
@@ -39,6 +39,32 @@ test('據點地圖：建立時放圖釘 → 上線 → 事件頁標記與小卡�
     await p.locator('input[name=recipient_phone]').fill('0912345678')
     const picker = p.getByRole('group', { name: '地圖位置（選填）' }), status = picker.getByRole('status')
     await expect(status).toContainText('設定後才會出現在事件地圖')
+    // 滑鼠：點地圖放圖釘、再點別處會移動（起始畫面涵蓋全臺，中央偏右是臺灣本島）
+    const canvas = picker.locator('canvas'), pin = picker.locator('.maplibregl-marker')
+    await canvas.scrollIntoViewIfNeeded()
+    const box = (await canvas.boundingBox())!, at = (dx: number, dy: number) => ({ x: box.width / 2 + dx, y: box.height / 2 + dy })
+    await canvas.click({ position: at(40, 0) })
+    await expect(status).toContainText('已設定')
+    await expect(pin).toBeVisible()
+    const first = await status.innerText()
+    await canvas.click({ position: at(20, 40) })
+    await expect(status).not.toHaveText(first)
+    // 點圖釘本身不會移動它
+    const second = await status.innerText()
+    await pin.click()
+    await expect(status).toHaveText(second)
+    // 拖曳圖釘：範圍內更新座標；拖到最左側（範圍外）顯示訊息並彈回原位
+    const drag = async (dx: number, dy: number) => {
+      const b = (await pin.boundingBox())!, x = b.x + b.width / 2, y = b.y + b.height / 2
+      await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx, y + dy, { steps: 8 }); await p.mouse.up()
+    }
+    await drag(25, -45)
+    await expect(status).not.toHaveText(second)
+    const third = await status.innerText(), home = (await pin.boundingBox())!
+    await drag(-(box.width / 2), 0)
+    await expect(picker.getByRole('alert')).toContainText('位置必須在臺灣')
+    await expect(status).toHaveText(third)
+    await expect.poll(async () => Math.abs((await pin.boundingBox())!.x - home.x)).toBeLessThan(1)
     // 地圖畫布可用鍵盤操作（方向鍵平移）→ 放在中央
     await picker.locator('canvas').press('ArrowLeft')
     await picker.getByRole('button', { name: '放在地圖中央' }).click()
@@ -99,16 +125,35 @@ test('據點地圖：建立時放圖釘 → 上線 → 事件頁標記與小卡�
   } finally { await ctx.close() }
 })
 
-test('據點地圖：圖磚全部失敗時地圖消失，列表照常可點', async ({ page }) => {
+// 404 要另外測：MapLibre 遇到 404 圖磚不發 error 事件
+for (const [how, fail] of [['連線失敗', (r: Route) => r.abort()], ['404', (r: Route) => r.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' } })]] as const) test(`據點地圖：圖磚全部失敗（${how}）時地圖消失，列表照常可點`, async ({ page }) => {
   const s = await seed('mapfail'), title = `E2E 據點 ${uid()}`
   const slug = s.site(title, [23.669, 121.423])
   let asked = 0
-  await page.route(TILES, (r) => { asked++; return r.abort() })
+  await page.route(TILES, (r) => { asked++; return fail(r) })
   await page.goto(`/e/${s.slug}`)
   await expect.poll(() => asked).toBeGreaterThan(0)
   await expect(page.getByRole('region', { name: '據點地圖' })).toHaveCount(0)
   await page.getByRole('link', { name: title }).click()
   await expect(page).toHaveURL(new RegExp(`/s/${slug}`))
+})
+
+test('據點地圖：封存的據點不能改位置', async ({ page }) => {
+  const s = await seed('maparch'), slug = s.site(`E2E 據點 ${uid()}`, [23.669, 121.423])
+  const id = sql(`UPDATE wishlists SET status = 'archived', closed_at = now() WHERE slug = '${slug}' RETURNING id`).split('\n')[0]
+  await loginBrowser(page.context(), s.owner)
+  await fakeTiles(page)
+  await page.goto(`/lists/${id}/edit`)
+  const picker = page.getByRole('group', { name: '地圖位置（選填）' }), status = picker.getByRole('status')
+  await expect(status).toContainText('緯度 23.669、經度 121.423')
+  for (const name of ['放在地圖中央', '使用目前位置', '清除位置']) await expect(picker.getByRole('button', { name })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '儲存位置' })).toBeDisabled()
+  await expect(picker.locator('.maplibregl-marker')).toBeVisible()
+  await picker.locator('canvas').scrollIntoViewIfNeeded()
+  const b = (await picker.locator('canvas').boundingBox())!
+  await page.mouse.click(b.x + 60, b.y + 60)
+  await page.waitForTimeout(500) // 確認「沒有變化」只能等一下再看
+  await expect(status).toContainText('緯度 23.669、經度 121.423')
 })
 
 test('據點地圖：沒有座標的事件不顯示地圖，也不請求圖磚', async ({ page }) => {

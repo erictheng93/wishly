@@ -12,6 +12,7 @@ const { el, failed } = useSiteMap(t('org.relief.locLabel'), () => model.value
   : { bounds: [TAIWAN_BOUNDS.west, TAIWAN_BOUNDS.south, TAIWAN_BOUNDS.east, TAIWAN_BOUNDS.north] }, (m, mp) => {
   map = mp
   pin = new m.Marker({ color: '#c8102e', draggable: true })
+  pin.getElement().addEventListener('click', e => e.stopPropagation()) // 點圖釘不算點地圖，否則圖釘會被推到游標處
   pin.on('dragend', () => set(pin!.getLngLat()))
   map.on('click', e => set(e.lngLat))
   draw()

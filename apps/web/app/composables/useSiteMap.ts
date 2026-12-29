@@ -26,9 +26,9 @@ export function useSiteMap(label: string, view: () => Partial<MapOptions>, ready
       })
       map.touchZoomRotate.disableRotation(); map.keyboard.disableRotation()
       map.addControl(new m.NavigationControl({ showCompass: false }), 'top-right')
-      // 以「第一次 idle 時有沒有任何圖磚成功」判斷，不看 error 事件：MapLibre 遇到 404 圖磚不發 error
+      // 以「第一次 idle 時有沒有任何圖磚成功」判斷，不看 error 事件：MapLibre 遇到 404 圖磚不發 error，只發帶 errored 圖磚的 sourcedata
       let ok = false
-      map.on('sourcedata', (e) => { if (e.tile) ok = true })
+      map.on('sourcedata', (e) => { if (e.tile && e.tile.state !== 'errored') ok = true })
       map.once('idle', () => { if (!ok) fail() })
       ready(m, map)
     } catch (e) { console.error(e); if (!gone) fail() }

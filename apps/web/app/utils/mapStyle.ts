@@ -5,7 +5,7 @@ export type MapTiles = 'nlsc' | 'pmtiles'
 export const MAPS_BASE = 'https://media.wishly.tw/maps'
 export const PMTILES_FILE = 'taiwan-20261228.pmtiles'
 
-/** 國土測繪中心圖層：中文介面用灰階底圖，其他語系用英文底圖 */
+/** 國土測繪中心圖層：中文介面用灰階底圖，其他語系用英文底圖（彩色，由 mapStyle 去飽和） */
 export const nlscLayer = (locale: string): 'EMAP01' | 'EMAP8' => locale.startsWith('zh') ? 'EMAP01' : 'EMAP8'
 
 const link = (href: string, text: string) => `<a href="${href}" target="_blank" rel="noopener">${text}</a>`
@@ -23,7 +23,8 @@ export async function mapStyle(tiles: MapTiles, locale: string): Promise<StyleSp
     return {
       version: 8,
       sources: { nlsc: { type: 'raster', tiles: [`https://wmts.nlsc.gov.tw/wmts/${nlscLayer(locale)}/default/GoogleMapsCompatible/{z}/{y}/{x}`], tileSize: 256, maxzoom: 19, attribution: link('https://maps.nlsc.gov.tw/', '內政部國土測繪中心') } },
-      layers: [{ id: 'nlsc', type: 'raster', source: 'nlsc' }],
+      // 英文底圖是彩色的，去飽和後各語系一致，標記才突出
+      layers: [{ id: 'nlsc', type: 'raster', source: 'nlsc', paint: { 'raster-saturation': -1 } }],
     }
   }
   const { layers, namedFlavor } = await import('@protomaps/basemaps')
