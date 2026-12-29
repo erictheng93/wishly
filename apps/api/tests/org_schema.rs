@@ -345,3 +345,37 @@ async fn general_list_activation_needs_verified_org_but_no_permit(pool: PgPool) 
     // 直接以 active 插入也走同一道 trigger（組織 verified 才過）
     common::general_site(&pool, verified, u, "active").await;
 }
+
+/// 座標（#200）：兩欄同有同無、只限救災據點、限台灣範圍
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn site_location_check(pool: PgPool) {
+    let u = common::user(&pool, "A").await.id;
+    let o = common::org(&pool, u, "verified").await;
+    let p = common::permit(&pool, o, "approved", 30).await;
+    let (e, _) = common::event(&pool, o).await;
+    let site = common::site(&pool, o, u, e, p, "draft").await.id;
+    let general = common::general_site(&pool, o, u, "draft").await.id;
+    let set = |id: Uuid, lat: Option<f64>, lng: Option<f64>| {
+        sqlx::query("UPDATE wishlists SET site_lat=$2, site_lng=$3 WHERE id=$1")
+            .bind(id)
+            .bind(lat)
+            .bind(lng)
+            .execute(&pool)
+    };
+    set(site, Some(23.669), Some(121.423)).await.unwrap();
+    set(site, None, None).await.unwrap();
+    for (id, lat, lng) in [
+        (site, Some(23.669), None),
+        (site, None, Some(121.423)),
+        (site, Some(35.6), Some(139.7)),
+        (site, Some(f64::NAN), Some(121.0)),
+        (general, Some(23.669), Some(121.423)),
+    ] {
+        let err = set(id, lat, lng).await.unwrap_err();
+        assert_eq!(
+            err.as_database_error().unwrap().constraint(),
+            Some("wishlists_site_location"),
+            "{lat:?} {lng:?}"
+        );
+    }
+}

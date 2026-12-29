@@ -1866,3 +1866,152 @@ async fn org_notifications_skip_suspended_members(pool: PgPool) {
     .unwrap();
     assert_eq!(recipients(&pool, "org.event_hidden").await, vec![owner]);
 }
+
+// ---------- 據點座標（#200） ----------
+
+fn hualien() -> Value {
+    json!({"lat":23.669,"lng":121.423})
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn location_set_changed_and_cleared(pool: PgPool) {
+    let f = fx(&pool).await;
+    let (s, v) = create_site(&pool, &f, &f.coord.token, with(&f, "location", hualien())).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["location"], hualien());
+    let url = format!("/wishlists/{}", id(&v));
+    let tk = ck(&f.coord.token);
+    let patch = |b: Value| call(&pool, "PATCH", &url, &tk, Some(b));
+    let (s, _, e) = patch(json!({"title":"新名稱"})).await;
+    assert_eq!((s, &e["location"]), (StatusCode::OK, &hualien()), "{e}");
+    let moved = json!({"lat":23.67,"lng":121.43});
+    let (s, _, e) = patch(json!({"location":moved})).await;
+    assert_eq!((s, &e["location"]), (StatusCode::OK, &moved), "{e}");
+    let (ev2, _) = event(&pool, f.org).await;
+    let (s, _, e) = patch(json!({"event_id":ev2})).await;
+    assert_eq!((s, &e["location"]), (StatusCode::OK, &moved), "{e}");
+    // 列表同一份欄位
+    let (_, _, l) = call(&pool, "GET", &format!("/orgs/{}/sites", f.org), &tk, None).await;
+    assert_eq!(l[0]["location"], moved);
+    let (s, _, e) = patch(json!({"location":null})).await;
+    assert_eq!((s, &e["location"]), (StatusCode::OK, &Value::Null), "{e}");
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn location_rejects_bad_values(pool: PgPool) {
+    let f = fx(&pool).await;
+    let (_, v) = create_site(&pool, &f, &f.coord.token, body(&f)).await;
+    assert_eq!(v["location"], Value::Null);
+    let url = format!("/wishlists/{}", id(&v));
+    let tk = ck(&f.coord.token);
+    for bad in [
+        json!({"lat":23.6}),
+        json!({"lng":121.4}),
+        json!({"lat":"23.6","lng":121.4}),
+        json!({"lat":"NaN","lng":121.4}),
+        json!({"lat":35.6,"lng":139.7}),
+        json!({"lat":23.6,"lng":122.31}),
+        json!([]),
+        json!("x"),
+    ] {
+        let (s, e) =
+            create_site(&pool, &f, &f.coord.token, with(&f, "location", bad.clone())).await;
+        assert_eq!(
+            (s, e["errors"][0]["pointer"].as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some("/location")),
+            "POST {bad} {e}"
+        );
+        let (s, _, e) = call(&pool, "PATCH", &url, &tk, Some(json!({"location":bad}))).await;
+        assert_eq!(
+            (s, e["errors"][0]["pointer"].as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some("/location")),
+            "PATCH {bad} {e}"
+        );
+    }
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn location_requires_manager(pool: PgPool) {
+    let f = fx(&pool).await;
+    let (_, v) = create_site(&pool, &f, &f.coord.token, body(&f)).await;
+    let vol = user(&pool, "vol").await;
+    member(&pool, f.org, vol.id, "volunteer").await;
+    let (s, _, _) = call(
+        &pool,
+        "PATCH",
+        &format!("/wishlists/{}", id(&v)),
+        &ck(&vol.token),
+        Some(json!({"location":hualien()})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+/// 稽核只記「有變更」、不記座標；同值重送不寫；同時改地址只寫一筆；只改座標不動收件資訊。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn location_change_is_audited_without_value(pool: PgPool) {
+    let f = fx(&pool).await;
+    let (_, v) = create_site(&pool, &f, &f.coord.token, body(&f)).await;
+    let wid = id(&v);
+    let url = format!("/wishlists/{wid}");
+    let tk = ck(&f.coord.token);
+    let patch = |b: Value| call(&pool, "PATCH", &url, &tk, Some(b));
+    let address = || {
+        sqlx::query_scalar::<_, Vec<u8>>(
+            "SELECT address_enc FROM shipping_addresses WHERE wishlist_id=$1",
+        )
+        .bind(wid)
+        .fetch_one(&pool)
+    };
+    let audits = || {
+        sqlx::query_scalar::<_, Value>("SELECT diff FROM audit_logs WHERE action='wishlist.shipping_address.update' AND entity_id=$1")
+            .bind(wid)
+            .fetch_all(&pool)
+    };
+    let before = address().await.unwrap();
+    assert_eq!(patch(json!({"location":hualien()})).await.0, StatusCode::OK);
+    assert_eq!(address().await.unwrap(), before);
+    assert_eq!(audits().await.unwrap(), vec![json!({"changed": true})]);
+    assert_eq!(patch(json!({"location":hualien()})).await.0, StatusCode::OK);
+    assert_eq!(audits().await.unwrap().len(), 1);
+    let both = json!({"location":{"lat":23.7,"lng":121.5},"site_address":"花蓮縣鳳林鎮中正路二號"});
+    assert_eq!(patch(both).await.0, StatusCode::OK);
+    assert_eq!(audits().await.unwrap().len(), 2);
+    let leaked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE diff::text ~ '23\\.669|121\\.423|23\\.7|121\\.5'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(leaked, 0);
+}
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn location_only_change_purges_once(pool: PgPool) {
+    let cdn = common::cdn::init();
+    let f = fx(&pool).await;
+    let ev_slug: String = sqlx::query_scalar("SELECT slug::text FROM relief_events WHERE id=$1")
+        .bind(f.ev)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let l = site(&pool, f.org, f.coord.id, f.ev, f.permit, "active").await;
+    let url = format!("/wishlists/{}", l.id);
+    let tk = ck(&f.coord.token);
+    let patch = || {
+        call(
+            &pool,
+            "PATCH",
+            &url,
+            &tk,
+            Some(json!({"location":hualien()})),
+        )
+    };
+    assert_eq!(patch().await.0, StatusCode::OK);
+    cdn.wait_for(&l.slug).await;
+    cdn.wait_for_url(&common::cdn::event_url(&ev_slug)).await;
+    let n = cdn.requests_for(&l.slug).len();
+    assert_eq!(patch().await.0, StatusCode::OK);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(cdn.requests_for(&l.slug).len(), n);
+}

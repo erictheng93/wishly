@@ -1218,3 +1218,39 @@ async fn public_status_reports_charity_flag(pool: PgPool) {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["charity_lists_enabled"], true, "{v}");
 }
+
+/// 座標只給救災據點（#200）：公益清單建立 / 修改、個人清單修改皆 NOT_APPLICABLE
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn location_not_applicable_outside_relief_sites(pool: PgPool) {
+    let f = fx(&pool).await;
+    let loc = json!({"lat":23.669,"lng":121.423});
+    let want = ("/location", "NOT_APPLICABLE");
+    let mut b = general_body();
+    b["location"] = loc.clone();
+    let (s, _, v) = call(
+        &pool,
+        "POST",
+        &format!("/orgs/{}/sites", f.org),
+        &ck(&f.coord.token),
+        Some(b),
+    )
+    .await;
+    assert_eq!(
+        (s, ptr_code(&v)),
+        (StatusCode::UNPROCESSABLE_ENTITY, want),
+        "{v}"
+    );
+    let (l, _) = live_list(&pool, &f).await;
+    let me = user(&pool, "p").await;
+    let mine = wishlist(&pool, me.id, ListOpts::default()).await;
+    for (tok, wl) in [(&f.coord.token, l.id), (&me.token, mine.id)] {
+        for val in [loc.clone(), Value::Null] {
+            let (s, v) = patch(&pool, tok, wl, json!({ "location": val })).await;
+            assert_eq!(
+                (s, ptr_code(&v)),
+                (StatusCode::UNPROCESSABLE_ENTITY, want),
+                "{v}"
+            );
+        }
+    }
+}

@@ -567,3 +567,23 @@ async fn org_logo_on_public_pages(pool: PgPool) {
     .unwrap();
     assert!(retire);
 }
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn event_detail_site_location(pool: PgPool) {
+    let (_, _, _, e, s) = setup(&pool).await;
+    let path = format!("/public/relief-events/{}", e.1);
+    let (st, v) = get(&pool, &path).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["sites"][0].get("location"), Some(&Value::Null), "{v}");
+    sqlx::query("UPDATE wishlists SET site_lat=23.669, site_lng=121.423 WHERE id=$1")
+        .bind(s.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, v) = get(&pool, &path).await;
+    assert_eq!(
+        v["sites"][0]["location"],
+        json!({"lat":23.669,"lng":121.423}),
+        "{v}"
+    );
+}

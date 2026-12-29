@@ -267,6 +267,8 @@ pub(crate) struct W {
     permit_id: Option<Uuid>,
     site_address: Option<String>,
     site_status: Option<String>,
+    site_lat: Option<f64>,
+    site_lng: Option<f64>,
     org: Option<Value>,
     birthday_notify: bool,
 }
@@ -275,7 +277,7 @@ pub(crate) const WCOLS: &str = "id, type::text AS ty, status::text AS status, vi
   surprise_locked(surprise_mode, event_date) AS surprise_locked,
   claim_ttl_hours, moderation_status::text AS moderation_status, moderation_reason, moderated_at, closes_at, created_at, updated_at,
   EXISTS (SELECT 1 FROM shipping_addresses s WHERE s.wishlist_id = wishlists.id) AS has_shipping_address,
-  org_id, event_id, permit_id, site_address, site_status, birthday_notify,
+  org_id, event_id, permit_id, site_address, site_status, site_lat, site_lng, birthday_notify,
   (SELECT jsonb_build_object('id', o.id, 'slug', o.slug::text, 'display_name', o.display_name) FROM organizations o WHERE o.id = wishlists.org_id) AS org";
 
 /// 擁有權謂詞（綁定 $2 = 使用者）：個人清單看 owner_id（保留 owner 索引），組織據點看 org_members 的角色與 disabled_at。
@@ -292,7 +294,8 @@ impl W {
             "show_claimer_names": self.show_claimer_names, "surprise_mode": self.surprise_mode, "surprise_locked": self.surprise_locked,
             "claim_ttl_hours": self.claim_ttl_hours, "moderation_status": self.moderation_status,
             "moderation_reason": self.moderation_reason, "moderated_at": self.moderated_at, "closes_at": self.closes_at,
-            "has_shipping_address": self.has_shipping_address, "location": null, "address": null,
+            "has_shipping_address": self.has_shipping_address, "address": null,
+            "location": self.site_lat.zip(self.site_lng).map(|(lat, lng)| json!({ "lat": lat, "lng": lng })),
             "org_id": self.org_id, "event_id": self.event_id, "permit_id": self.permit_id, "site_address": self.site_address,
             "site_status": self.site_status, "org": self.org, "birthday_notify": self.birthday_notify,
             "share_url": format!("{}/s/{}", app_url(), self.slug), "created_at": self.created_at, "updated_at": self.updated_at,
@@ -749,6 +752,7 @@ async fn update(
     let exp = expected(m)?;
     let relief = w.ty == "relief";
     let old_addr = w.site_address.clone();
+    let old_loc = (w.site_lat, w.site_lng);
     let audit_before = w_snap(&w);
     let (old_permit, old_site_status, old_event) = (w.permit_id, w.site_status.clone(), w.event_id); // UPDATE 時比對：並行撤銷 / 下架 / 合併改過就當 stale
     apply_site_fields(&mut tx, m, &mut w, relief).await?;
@@ -911,6 +915,7 @@ async fn update(
                  closes_reminded_at = CASE WHEN closes_at IS DISTINCT FROM $13 THEN NULL ELSE closes_reminded_at END, cover_preset=$15,
                  closed_at = CASE WHEN $11 IN ('closed','archived') THEN coalesce(closed_at, now()) ELSE NULL END,
                  site_status=$16, site_address=$17, event_id=$18, permit_id=$19,
+                 site_lat=$24, site_lng=$25,
                  event_paused_at = CASE WHEN site_status IS DISTINCT FROM $16 OR event_id IS DISTINCT FROM $18 OR status IS DISTINCT FROM $11::wishlist_status THEN NULL ELSE event_paused_at END,
                  owner_id = CASE WHEN $20::bool AND EXISTS (SELECT 1 FROM users o WHERE o.id = wishlists.owner_id AND (o.deleted_at IS NOT NULL OR o.blocked_at IS NOT NULL))
                                  THEN $21 ELSE owner_id END
@@ -919,7 +924,8 @@ async fn update(
         .bind(id).bind(&w.title).bind(&w.description).bind(&w.cover_image_key).bind(&w.cover_image_status).bind(w.event_date).bind(&w.visibility)
         .bind(w.show_claimer_names).bind(w.surprise_mode).bind(w.claim_ttl_hours).bind(&w.status).bind(exp).bind(w.closes_at).bind(&old_status).bind(&w.cover_preset)
         .bind(&w.site_status).bind(&w.site_address).bind(w.event_id).bind(w.permit_id)
-        .bind(reopening).bind(u.id).bind(&old_site_status).bind(old_event).execute(&mut *tx).await?;
+        .bind(reopening).bind(u.id).bind(&old_site_status).bind(old_event).bind(w.site_lat).bind(w.site_lng)
+        .execute(&mut *tx).await?;
     if res.rows_affected() == 0 {
         return Err(stale());
     }
@@ -967,18 +973,20 @@ async fn update(
         .bind(phone_enc.as_deref())
         .execute(&mut *tx)
         .await?;
-        if w.site_address != old_addr || name_enc.is_some() || phone_enc.is_some() {
-            // 只記「有變更」，絕不記地址
-            crate::orgs::audit_user(
-                &mut *tx,
-                u.id,
-                "wishlist.shipping_address.update",
-                "wishlists",
-                Some(id),
-                json!({ "changed": true }),
-            )
-            .await?;
-        }
+    }
+    let moved = (w.site_lat, w.site_lng) != old_loc;
+    if relief && (w.site_address != old_addr || name_enc.is_some() || phone_enc.is_some() || moved)
+    {
+        // 只記「有變更」，絕不記地址與座標
+        crate::orgs::audit_user(
+            &mut *tx,
+            u.id,
+            "wishlist.shipping_address.update",
+            "wishlists",
+            Some(id),
+            json!({ "changed": true }),
+        )
+        .await?;
     }
     if w.status == "archived" {
         release_pledged(&mut tx, &[id]).await?;
@@ -1006,6 +1014,7 @@ async fn update(
     if relief
         && (w.site_status != old_site_status
             || w.site_address != old_addr
+            || moved
             || w.event_id != old_event
             || w.status != old_status)
     {
@@ -1044,20 +1053,40 @@ fn recipient_enc(m: &Map<String, Value>) -> R<(Enc, Enc)> {
     ))
 }
 
-/// relief 據點的 PATCH 欄位：type / visibility / org_id 不可改；site_status / site_address / event_id / permit_id 可改（非 relief 不接受）。
+/// 座標 `{"lat","lng"}`（回傳 lat, lng）；null = 清除。範圍含澎湖、金門、馬祖，與 wishlists_site_location 一致。
+pub(crate) fn location(v: &Value) -> R<Option<(f64, f64)>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    match (v["lat"].as_f64(), v["lng"].as_f64()) {
+        (Some(lat), Some(lng))
+            if (21.7..=26.5).contains(&lat) && (118.0..=122.3).contains(&lng) =>
+        {
+            Ok(Some((lat, lng)))
+        }
+        _ => Err(AppError::invalid(
+            "/location",
+            "INVALID",
+            "location 須為臺灣範圍內的 {lat, lng} 數值",
+        )),
+    }
+}
+
+/// relief 據點的 PATCH 欄位：type / visibility / org_id 不可改；site_status / site_address / event_id / permit_id / location 可改（非 relief 不接受）。
 async fn apply_site_fields(
     tx: &mut crate::points::Tx<'_>,
     m: &Map<String, Value>,
     w: &mut W,
     relief: bool,
 ) -> R<()> {
-    const SITE: [&str; 6] = [
+    const SITE: [&str; 7] = [
         "site_status",
         "site_address",
         "event_id",
         "permit_id",
         "recipient_name",
         "recipient_phone",
+        "location",
     ];
     if !relief {
         return match SITE.iter().find(|k| m.contains_key(**k)) {
@@ -1083,6 +1112,17 @@ async fn apply_site_fields(
             "IMMUTABLE",
             "救災據點的此欄位不可修改",
         ));
+    }
+    if let Some(v) = m.get("location") {
+        // 公益清單沒有事件頁可顯示
+        if w.event_id.is_none() {
+            return Err(AppError::invalid(
+                "/location",
+                "NOT_APPLICABLE",
+                "只有救災據點可設定此欄位",
+            ));
+        }
+        (w.site_lat, w.site_lng) = location(v)?.unzip();
     }
     let new_status = one_of(m, "site_status", &["active", "paused", "closed"])?;
     // 恢復營運（非 active → active）：事件被下架時不可由組織自行恢復（下架會暫停據點）

@@ -627,6 +627,7 @@ mod relief {
         // 尚未滿足：數量型 qty_claimed < qty_needed；眾籌型只有 open 算（funded / fulfilled 已達標，expired 已結束不再募）
         let sites: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT jsonb_build_object('slug', w.slug, 'title', w.title, 'site_address', w.site_address, 'site_status', w.site_status,
+                      'location', CASE WHEN w.site_lat IS NOT NULL THEN jsonb_build_object('lat', w.site_lat, 'lng', w.site_lng) END,
                       'org', jsonb_build_object('slug', o.slug, 'display_name', o.display_name),
                       'needs', jsonb_build_object({needs}))
                FROM wishlists w JOIN organizations o ON o.id = w.org_id
