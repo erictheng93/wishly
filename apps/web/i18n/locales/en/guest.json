@@ -361,7 +361,17 @@
       "viewSite": "View site",
       "orgLists": "Charity lists",
       "pausedList": "This list has paused intake. Pledging is unavailable for now.",
-      "closedList": "This list has stopped accepting donations."
+      "closedList": "This list has stopped accepting donations.",
+      "map": "Map of sites",
+      "mapLow": "Low or fulfilled",
+      "mapMissing": "Sites without a map location: {n}",
+      "mapZoomIn": "Zoom in",
+      "mapZoomOut": "Zoom out",
+      "mapClose": "Close",
+      "mapInfo": "Show or hide map credits",
+      "mapWin": "Use Ctrl + scroll to zoom the map",
+      "mapMac": "Use ⌘ + scroll to zoom the map",
+      "mapTouch": "Use two fingers to move the map"
     },
     "support": {
       "kind": "SUPPORT LIST",

@@ -294,7 +294,18 @@
       "gSubmit": "Create charity list",
       "gIntro": "A charity list is your organization's ongoing need, not tied to a relief event or a fundraising permit. After creating it, add items on the edit page and publish.",
       "gSite": "Charity list",
-      "gSiteStatusLabel": "List status"
+      "gSiteStatusLabel": "List status",
+      "locLabel": "Map location (optional)",
+      "locHint": "Click the map to drop a pin, then drag it to adjust. With a keyboard, move the map with the arrow keys and choose “Place at map center”.",
+      "locUnset": "Not set. The site appears on the event map once you set a location.",
+      "locSet": "Set: latitude {lat}, longitude {lng}",
+      "locCenter": "Place at map center",
+      "locHere": "Use my location",
+      "locClear": "Clear location",
+      "locSave": "Save location",
+      "locDenied": "We couldn’t get your location. Allow location access in your browser, or click the map instead.",
+      "locOutside": "The location must be in Taiwan (including Penghu, Kinmen and Matsu). The pin was not changed.",
+      "locFailed": "The map didn’t load, so you can’t pick a spot on it right now. You can still submit everything else and add the location later."
     },
     "audit": {
       "link": "Audit log",

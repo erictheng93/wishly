@@ -51,8 +51,8 @@ const adminTopups = [
 const quake = { id: 'ev1', slug: 'quake', name: '花蓮強震', hazard_type: 'earthquake', counties: ['花蓮縣'], area_note: null, occurred_on: '2026-10-20', description: '花蓮地區強震，多處需要物資。', merged_into: null }
 const reliefOrg = { slug: 'helpers', display_name: '好幫手協會' }
 const reliefSites = [
-  { slug: 'relief', title: '花蓮物資站', site_address: '花蓮縣花蓮市中山路 1 號', site_status: 'active', org: reliefOrg, needs: { critical: 2, high: 1, medium: 0, low: 0 } },
-  { slug: 'relief2', title: '壽豐物資站', site_address: '花蓮縣壽豐鄉中山路 2 號', site_status: 'active', org: reliefOrg, needs: { critical: 0, high: 3, medium: 1, low: 0 } },
+  { slug: 'relief', title: '花蓮物資站', site_address: '花蓮縣花蓮市中山路 1 號', location: { lat: 23.9769, lng: 121.6044 }, site_status: 'active', org: reliefOrg, needs: { critical: 2, high: 1, medium: 0, low: 0 } },
+  { slug: 'relief2', title: '壽豐物資站', site_address: '花蓮縣壽豐鄉中山路 2 號', location: null, site_status: 'active', org: reliefOrg, needs: { critical: 0, high: 3, medium: 1, low: 0 } },
 ]
 const reliefItems = [
   { id: 'r1', title: '瓶裝水', brand: null, spec: null, image_url: null, product_url: null, unit_price_amount: null, priority: null, qty_needed: 100, qty_claimed: 20, category: 'water', urgency: 'critical' },

@@ -32,6 +32,7 @@ useSeoMeta({
         {{ $t('org.relief.hazard.' + ev.hazard_type) }}・{{ $t('guest.relief.counties', { list: ev.counties.join('、') }) }}<template v-if="ev.area_note">（{{ ev.area_note }}）</template><template v-if="ev.occurred_on">・{{ $t('guest.relief.date', { date: ev.occurred_on }) }}</template>
       </p>
       <p v-if="ev.description" class="x-desc">{{ ev.description }}</p>
+      <GuestReliefMap :sites="sites" />
       <div v-if="!sites.length" class="g-center g-mute">{{ $t('guest.relief.noSites') }}</div>
       <div v-else class="g-grid">
         <article v-for="s in sites" :key="s.slug" class="g-card">

@@ -294,7 +294,18 @@
       "gSubmit": "Buat daftar amal",
       "gIntro": "Daftar amal adalah kebutuhan rutin organisasi, tidak terkait peristiwa bencana maupun izin penggalangan. Setelah dibuat, tambahkan barang di halaman edit lalu terbitkan.",
       "gSite": "Daftar amal",
-      "gSiteStatusLabel": "Status daftar"
+      "gSiteStatusLabel": "Status daftar",
+      "locLabel": "Lokasi di peta (opsional)",
+      "locHint": "Klik peta untuk memasang pin, lalu seret untuk menyesuaikan. Dengan papan ketik, geser peta memakai tombol panah lalu pilih “Pasang di tengah peta”.",
+      "locUnset": "Belum diatur. Lokasi baru muncul di peta peristiwa setelah posisinya diatur.",
+      "locSet": "Sudah diatur: lintang {lat}, bujur {lng}",
+      "locCenter": "Pasang di tengah peta",
+      "locHere": "Gunakan posisi saya",
+      "locClear": "Hapus posisi",
+      "locSave": "Simpan posisi",
+      "locDenied": "Posisi Anda tidak dapat diperoleh. Izinkan akses lokasi di browser, atau klik langsung pada peta.",
+      "locOutside": "Posisi harus berada di Taiwan (termasuk Penghu, Kinmen, dan Matsu). Pin tidak berubah.",
+      "locFailed": "Peta gagal dimuat, jadi posisi belum bisa dipilih. Data lain tetap bisa dikirim dan posisinya dapat ditambahkan nanti."
     },
     "audit": {
       "link": "Log audit",

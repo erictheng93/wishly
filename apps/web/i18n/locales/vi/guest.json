@@ -361,7 +361,17 @@
       "viewSite": "Xem điểm",
       "orgLists": "Danh sách thiện nguyện",
       "pausedList": "Danh sách này đang tạm ngừng nhận hàng, tạm thời không thể đăng ký.",
-      "closedList": "Danh sách này đã ngừng nhận hàng."
+      "closedList": "Danh sách này đã ngừng nhận hàng.",
+      "map": "Bản đồ các điểm nhận",
+      "mapLow": "Thấp hoặc đã đủ",
+      "mapMissing": "Còn {n} điểm nhận chưa có vị trí trên bản đồ",
+      "mapZoomIn": "Phóng to",
+      "mapZoomOut": "Thu nhỏ",
+      "mapClose": "Đóng",
+      "mapInfo": "Hiện hoặc ẩn nguồn bản đồ",
+      "mapWin": "Giữ Ctrl và cuộn để thu phóng bản đồ",
+      "mapMac": "Giữ ⌘ và cuộn để thu phóng bản đồ",
+      "mapTouch": "Dùng hai ngón tay để di chuyển bản đồ"
     },
     "support": {
       "kind": "DANH SÁCH ỦNG HỘ",

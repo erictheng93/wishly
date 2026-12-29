@@ -294,7 +294,18 @@
       "gSubmit": "Tạo danh sách thiện nguyện",
       "gIntro": "Danh sách thiện nguyện là nhu cầu thường xuyên của tổ chức, không gắn với sự kiện cứu trợ hay giấy phép quyên góp. Sau khi tạo, hãy thêm vật phẩm ở trang chỉnh sửa rồi đăng.",
       "gSite": "Danh sách thiện nguyện",
-      "gSiteStatusLabel": "Trạng thái danh sách"
+      "gSiteStatusLabel": "Trạng thái danh sách",
+      "locLabel": "Vị trí trên bản đồ (tùy chọn)",
+      "locHint": "Nhấn vào bản đồ để đặt ghim, kéo ghim để điều chỉnh. Nếu dùng bàn phím, di chuyển bản đồ bằng phím mũi tên rồi chọn “Đặt ở giữa bản đồ”.",
+      "locUnset": "Chưa đặt. Điểm nhận chỉ hiện trên bản đồ sự kiện sau khi bạn đặt vị trí.",
+      "locSet": "Đã đặt: vĩ độ {lat}, kinh độ {lng}",
+      "locCenter": "Đặt ở giữa bản đồ",
+      "locHere": "Dùng vị trí hiện tại",
+      "locClear": "Xóa vị trí",
+      "locSave": "Lưu vị trí",
+      "locDenied": "Không lấy được vị trí hiện tại. Hãy cho phép trình duyệt truy cập vị trí, hoặc nhấn trực tiếp vào bản đồ.",
+      "locOutside": "Vị trí phải ở Đài Loan (gồm cả Bành Hồ, Kim Môn, Mã Tổ). Ghim không thay đổi.",
+      "locFailed": "Không tải được bản đồ nên hiện chưa thể chọn vị trí. Bạn vẫn có thể gửi các thông tin khác và bổ sung vị trí sau."
     },
     "audit": {
       "link": "Nhật ký kiểm tra",

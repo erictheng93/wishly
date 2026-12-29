@@ -10,6 +10,7 @@ if (general && !charityOn.value) await navigateTo(`/orgs/${id}`, { replace: true
 useHead({ title: () => t(general ? 'org.relief.gNewTitle' : 'org.relief.stNewTitle') })
 const { api } = useApi()
 const f = reactive({ title: '', description: '', event_id: (useRoute().query.event as string) || '', permit_id: '', site_address: '', recipient_name: '', recipient_phone: '', claim_ttl_hours: 48 as number | null })
+const loc = ref<GeoPoint | null>(null)
 const events = ref<any[]>([]), permits = ref<any[]>([])
 const busy = ref(false), err = ref('')
 onMounted(async () => {
@@ -35,7 +36,7 @@ onMounted(async () => {
 async function submit() {
   err.value = ''; busy.value = true
   try {
-    const r = await api(`/orgs/${id}/sites`, { method: 'POST', body: { ...f, ...(general ? { event_id: undefined, permit_id: undefined } : {}), title: f.title.trim(), description: f.description || undefined, claim_ttl_hours: f.claim_ttl_hours ?? undefined } })
+    const r = await api(`/orgs/${id}/sites`, { method: 'POST', body: { ...f, ...(general ? { event_id: undefined, permit_id: undefined } : {}), title: f.title.trim(), description: f.description || undefined, claim_ttl_hours: f.claim_ttl_hours ?? undefined, ...(loc.value ? { location: loc.value } : {}) } })
     await navigateTo(`/lists/${r.id}/edit`)
   } catch (e: any) {
     err.value = e.code === 'ORG_NOT_VERIFIED' ? t('org.relief.notVerified') : errMsg(e)
@@ -60,6 +61,7 @@ async function submit() {
       <label class="c-field"><span>{{ $t(general ? 'org.relief.gTitleLabel' : 'org.relief.stTitle') }}</span><input v-model="f.title" name="title" maxlength="100" required></label>
       <label class="c-field"><span>{{ $t('org.relief.stDesc') }}</span><textarea v-model="f.description" rows="2" /></label>
       <label class="c-field"><span>{{ $t('org.relief.stAddr') }}</span><input v-model="f.site_address" name="site_address" maxlength="200" required></label>
+      <CreatorSiteLocationPicker v-if="!general" v-model="loc" />
       <label class="c-field"><span>{{ $t('org.relief.stRecipient') }}</span><input v-model="f.recipient_name" name="recipient_name" maxlength="50" required></label>
       <label class="c-field"><span>{{ $t('org.relief.stPhone') }}</span><input v-model="f.recipient_phone" name="recipient_phone" type="tel" maxlength="30" required></label>
       <label class="c-field"><span>{{ $t('org.relief.stTtl') }}</span><input v-model.number="f.claim_ttl_hours" type="number" inputmode="numeric" min="1" max="720"></label>
