@@ -62,7 +62,7 @@
   1. Cloudflare WAF 規則：對 `media.<域名>` 的 `URI Path starts with /incoming/` 一律封鎖。
   2. R2 物件生命週期規則：前綴 `incoming/` 於 1 天後刪除（兜住上傳後未 confirm 的殘留）。
   - 驗證：用瀏覽器直接開一個 `incoming/…` 物件網址得到 403／404。
-- [ ] CORS：允許前端網域對 bucket 的 `PUT`，允許標頭 `Content-Type`（presigned PUT 簽入 content-type 與 content-length）。
+- [ ] CORS：允許前端網域對 bucket 的 `PUT`，允許標頭 `Content-Type`（presigned PUT 簽入 content-type 與 content-length）；另一條來源 `*` 的 `GET` / `HEAD` 規則供地圖圖磚（`deploy-runbook.md` §9.4）。
 - [ ] **需實測**：R2 對「簽入 `content-length` 的 presigned PUT」的行為（`presign()` 會把 `content-length` 與 `content-type` 簽進 SignedHeaders）；以真實 R2 與瀏覽器上傳一張圖驗證，包含超過 `Content-Length` 宣告大小時被拒絕。
 - [ ] 物件版本與備份：PRD 要求 R2 物件版本保留 30 天——R2 的版本控制／保護機制與設定方式需於後台確認後寫入決策。
 - [ ] 驗證：上傳一張圖，經 `S3_PUBLIC_BASE` 在瀏覽器開得到；確認重新編碼後的檔案不含 EXIF；頭像轉存（第三方登入）能寫入。
@@ -109,7 +109,7 @@
 | `API_BASE_URL` | API 正式網址 | |
 | `OTP_PEPPER`、`OAUTH_SECRET`、`UNSUB_SECRET` | 各自獨立、≥32 字元（`openssl rand -hex 32`） | 更換 `UNSUB_SECRET` 會使既有退訂連結與清單存取權杖失效 |
 | `CF_ACCOUNT_ID`、`CF_EMAIL_API_TOKEN`、`MAIL_FROM` | 必填 | `MAIL_FROM` 網域須已在 Cloudflare Email Service 驗證 |
-| `ORGS_ENABLED` | 預設不設（關） | 公益組織 / 救災功能；法務確認後才設 `true`，關閉時相關路由回 404 |
+| `ORGS_ENABLED` | 預設不設（關） | 公益組織 / 救災功能；法務確認後才設 `true`，關閉時相關路由回 404；開啟前先演練一次圖磚切換（見 `deploy-runbook.md` §9） |
 | `CHARITY_LISTS_ENABLED` | 預設不設（關） | 公益清單（組織常態清單，不綁事件與許可），需 `ORGS_ENABLED` 同時為 `true` 才生效；開啟後無許可的組織也可送審 / 通過，但只能開公益清單 |
 | `TRUSTED_PROXY` | `cloudflare` | 前提：API 只能經 Tunnel 到達（§2.3、§2.5） |
 | `CF_ZONE_ID`、`CF_CACHE_PURGE_TOKEN` | `TRUSTED_PROXY=cloudflare` 時必填 | token 只給 Zone → Cache Purge |

@@ -226,3 +226,104 @@ ssh root@<VPS>
     ```
 11. **驗證**：§1 的 `/healthz`、`/readyz`；`scripts/vps/verify-tunnel-only.sh`；手動走一次捐助；Dokploy 的 `db` compose 內容與磁碟上的檔案一致（§6 的 ⚠）。
 12. **收尾**：更新文件中的 VPS IP（本手冊、`deploy-verification`、本機 `~/.ssh/config`）；Linode 舊機若還在，確認刪除前已無需要的資料。
+
+## 9. 地圖圖磚：切換、更新、還原
+
+事件頁 `/e/{slug}` 的據點地圖由建置時變數 `NUXT_PUBLIC_MAP_TILES` 決定圖磚來源，**沒有自動切換**；地圖載不出來時只隱藏地圖，據點列表與認捐不受影響。
+
+| 值 | 來源 |
+|---|---|
+| `nlsc`（預設） | 內政部國土測繪中心 WMTS。免申請，沒有公開的流量上限或可用性保證。官方 FAQ 不允許把一般圖層大量快取後再提供服務，**不可用我們的 CDN 代理** |
+| `pmtiles` | R2 `wishly-media` 的 `maps/`：`https://media.wishly.tw/maps/taiwan-20261228.pmtiles` |
+
+### 9.1 切換與切回
+
+在 `apps/web` 執行（必帶變數同 §2）：
+
+```sh
+# 切到 pmtiles
+NUXT_PUBLIC_MAP_TILES=pmtiles NUXT_PUBLIC_TURNSTILE_SITE_KEY=0x4AAAAAAFYJ9opHhXnE6Dt_ npm run deploy
+# 切回 nlsc
+NUXT_PUBLIC_MAP_TILES=nlsc NUXT_PUBLIC_TURNSTILE_SITE_KEY=0x4AAAAAAFYJ9opHhXnE6Dt_ npm run deploy
+```
+
+部署後開一個有座標據點的事件頁，確認地圖、標記與來源標示。切到 `pmtiles` 期間，之後每次前端部署都要帶 `NUXT_PUBLIC_MAP_TILES=pmtiles`，否則會回到 `nlsc`。
+
+### 9.2 演練（開放 `ORGS_ENABLED` 前必做）
+
+預覽站需要一個可連到的後端（`ORGS_ENABLED` 開啟、有事件與帶座標的上線據點；做法見 README「臨時公開測試」）。
+
+1. 記下開始時間，部署到預覽站：
+   ```sh
+   NUXT_PUBLIC_MAP_TILES=pmtiles NUXT_API_PROXY=https://<後端網址> npm run deploy:preview
+   ```
+2. 開事件頁檢查：地圖出現；切換繁中、簡中、英、越、印尼五語，地名跟著介面語言；標記可點、小卡可前往據點；開發者工具的 `.pmtiles` 請求回 206；右下角來源標示為 OpenStreetMap、Protomaps。
+3. 切回並再檢查一次（來源標示應為內政部國土測繪中心）：
+   ```sh
+   NUXT_PUBLIC_MAP_TILES=nlsc NUXT_API_PROXY=https://<後端網址> npm run deploy:preview
+   ```
+4. 記錄切換所需時間。
+
+### 9.3 更新圖磚
+
+檔名帶日期、快取為 immutable：一律上傳新檔再改檔名，不覆蓋舊檔。
+
+1. 確認登入帳號：`npx wrangler whoami`（在 `apps/web`）。
+2. 在新的空目錄寫下裁切範圍 `region.geojson`（本島與澎湖、金門、馬祖）：
+   ```json
+   {
+     "type": "Feature",
+     "properties": {},
+     "geometry": {
+       "type": "MultiPolygon",
+       "coordinates": [
+         [[[119.2, 21.8], [122.2, 21.8], [122.2, 25.4], [119.2, 25.4], [119.2, 21.8]]],
+         [[[118.13, 24.36], [118.52, 24.36], [118.52, 24.56], [118.13, 24.56], [118.13, 24.36]]],
+         [[[119.85, 25.9], [120.55, 25.9], [120.55, 26.42], [119.85, 26.42], [119.85, 25.9]]]
+       ]
+     }
+   }
+   ```
+3. 在同一目錄裁切（`<YYYYMMDD>` 是 Protomaps 的每日建置日期）：
+   ```sh
+   docker run --rm -v "$PWD":/data protomaps/go-pmtiles extract \
+     https://build.protomaps.com/<YYYYMMDD>.pmtiles /data/taiwan-<YYYYMMDD>.pmtiles \
+     --region=/data/region.geojson --maxzoom=15
+   ```
+4. 檔案須小於 300 MiB（wrangler 單檔上限），然後上傳：
+   ```sh
+   npx wrangler r2 object put wishly-media/maps/taiwan-<YYYYMMDD>.pmtiles --remote \
+     --file <輸出檔的絕對路徑> --cache-control "public, max-age=31536000, immutable"
+   ```
+5. 把 `apps/web/app/utils/mapStyle.ts` 的 `PMTILES_FILE` 改成新檔名後部署（先照 §9.2 在預覽站看過）。
+6. 舊檔保留到新版確認正常。**還原**：把 `PMTILES_FILE` 改回舊檔名重新部署；若目前用 `nlsc`，線上不受影響。
+
+字型與圖示在 `maps/fonts/`、`maps/sprites/`（取自 `protomaps/basemaps-assets`）。
+
+### 9.4 R2 CORS
+
+`wrangler r2 bucket cors set` 是**整份取代**，必須同時保留圖片上傳的 `PUT` 規則。先用 `npx wrangler r2 bucket cors list wishly-media` 存下現有設定，再寫 `cors.json`：
+
+```json
+{
+  "rules": [
+    {
+      "allowed": { "origins": ["https://wishly.tw"], "methods": ["PUT"], "headers": ["Content-Type"] },
+      "maxAgeSeconds": 3600
+    },
+    {
+      "allowed": { "origins": ["*"], "methods": ["GET", "HEAD"], "headers": ["Range", "If-Match"] },
+      "exposeHeaders": ["ETag", "Content-Range", "Content-Length"]
+    }
+  ]
+}
+```
+
+```sh
+npx wrangler r2 bucket cors set wishly-media --file cors.json
+# 驗證：Range 回 206 且帶 access-control-allow-origin
+curl -s -D - -o /dev/null -H 'Origin: https://wishly.tw' -H 'Range: bytes=0-99' \
+  https://media.wishly.tw/maps/taiwan-20261228.pmtiles
+```
+
+改完另外在網站實際上傳一張圖片，確認 `PUT` 仍可用。
