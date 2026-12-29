@@ -31,6 +31,10 @@ export default defineConfig({
     video: 'off',
     locale: 'zh-TW',
     timezoneId: 'Asia/Taipei',
+    launchOptions: { args: [
+      '--use-angle=swiftshader', '--enable-unsafe-swiftshader', // 地圖需要 WebGL，headless 沒有 GPU
+      '--host-resolver-rules=MAP wmts.nlsc.gov.tw ~NOTFOUND, MAP media.wishly.tw ~NOTFOUND', // 測試不連外部圖磚；要有圖磚的案例自行 page.route
+    ] },
   },
   projects: [
     { name: 'desktop-chromium', testIgnore: /admin\.spec\.ts$/, use: { ...devices['Desktop Chrome'] } },

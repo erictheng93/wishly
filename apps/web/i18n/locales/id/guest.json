@@ -361,7 +361,17 @@
       "viewSite": "Lihat lokasi",
       "orgLists": "Daftar amal",
       "pausedList": "Daftar ini menghentikan sementara penerimaan. Donasi belum tersedia.",
-      "closedList": "Daftar ini sudah berhenti menerima donasi."
+      "closedList": "Daftar ini sudah berhenti menerima donasi.",
+      "map": "Peta lokasi",
+      "mapLow": "Rendah atau sudah terpenuhi",
+      "mapMissing": "{n} lokasi lain belum ditandai di peta",
+      "mapZoomIn": "Perbesar",
+      "mapZoomOut": "Perkecil",
+      "mapClose": "Tutup",
+      "mapInfo": "Tampilkan atau sembunyikan sumber peta",
+      "mapWin": "Tahan Ctrl sambil menggulir untuk memperbesar atau memperkecil peta",
+      "mapMac": "Tahan ⌘ sambil menggulir untuk memperbesar atau memperkecil peta",
+      "mapTouch": "Gunakan dua jari untuk menggeser peta"
     },
     "support": {
       "kind": "DAFTAR DUKUNGAN",

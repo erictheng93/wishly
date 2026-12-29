@@ -8,3 +8,11 @@ export const mapsUrl = (address: string): string => `https://www.google.com/maps
 
 /** 今天（Asia/Taipei）的 YYYY-MM-DD；sv-SE 格式即 ISO 日期 */
 export const taipeiToday = (): string => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' })
+
+export type GeoPoint = { lat: number; lng: number }
+/** 據點座標範圍（含澎湖、金門、馬祖）；須與 0089 的 CHECK 及後端驗證一致 */
+export const TAIWAN_BOUNDS = { south: 21.7, north: 26.5, west: 118, east: 122.3 } as const
+export const inTaiwan = ({ lat, lng }: GeoPoint): boolean => lat >= TAIWAN_BOUNDS.south && lat <= TAIWAN_BOUNDS.north && lng >= TAIWAN_BOUNDS.west && lng <= TAIWAN_BOUNDS.east
+
+/** 據點最高的未滿足急迫度；都已滿足為 none */
+export const topUrgency = (needs: Record<(typeof URGENCIES)[number], number>) => URGENCIES.find(u => needs[u] > 0) ?? 'none'

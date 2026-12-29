@@ -1,0 +1,14 @@
+/* 地圖控制項：隨 MapLibre 一起動態載入（utils/loadMap.ts）。底圖不分主題都是淺色，所以控制項與圖資標示固定用淺底深字 */
+@import 'maplibre-gl/dist/maplibre-gl.css';
+.maplibregl-map{font:400 12px/1.5 var(--font)}
+.maplibregl-ctrl-group{border-radius:0;border:1px solid #111}
+.maplibregl-ctrl-group:not(:empty){box-shadow:none}
+.maplibregl-ctrl-group button{width:40px;height:40px;border-radius:0}
+.maplibregl-ctrl-group button:focus-visible{outline:2px solid #c8102e;outline-offset:-4px;box-shadow:none}
+.maplibregl-ctrl-attrib,.maplibregl-ctrl-attrib.maplibregl-compact{border-radius:0;color:#333}
+/* 全站的 summary 高 44px，會把來源按鈕撐高、圖示重複 */
+.maplibregl-ctrl-attrib summary.maplibregl-ctrl-attrib-button{min-height:0;border-radius:0}
+/* 卡片內連結的顏色與 44px 高度不套用在圖資標示上 */
+.maplibregl-map .maplibregl-ctrl-attrib .maplibregl-ctrl-attrib-inner a{display:inline;min-height:0;color:#333}
+.maplibregl-ctrl-attrib-button:focus-visible{outline:2px solid #c8102e;box-shadow:none}
+.maplibregl-canvas:focus-visible{outline:2px solid #c8102e;outline-offset:-2px}

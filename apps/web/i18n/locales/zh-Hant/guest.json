@@ -358,10 +358,20 @@
       "date": "發生日期：{date}",
       "counties": "受災縣市：{list}",
       "loadMore": "載入更多",
-      "viewSite": "查看據點",
+      "viewSite": "前往據點",
       "orgLists": "公益清單",
       "pausedList": "此清單目前暫停收件，暫時無法認捐。",
-      "closedList": "此清單已結束收件，無法認捐。"
+      "closedList": "此清單已結束收件，無法認捐。",
+      "map": "據點地圖",
+      "mapLow": "低或已滿足",
+      "mapMissing": "另有 {n} 個據點未標示位置",
+      "mapZoomIn": "放大",
+      "mapZoomOut": "縮小",
+      "mapClose": "關閉",
+      "mapInfo": "顯示或隱藏圖資來源",
+      "mapWin": "按住 Ctrl 並捲動即可縮放地圖",
+      "mapMac": "按住 ⌘ 並捲動即可縮放地圖",
+      "mapTouch": "用兩指移動地圖"
     },
     "support": {
       "kind": "支持清單",

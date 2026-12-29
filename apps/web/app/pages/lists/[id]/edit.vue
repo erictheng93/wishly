@@ -15,6 +15,9 @@ const pubBusy = ref(false), pubErrs = ref<string[]>([])
 const canNativeShare = ref(false), invite = ref<any>(null), inviteOn = ref(false), inviteBusy = ref(false), inviteErr = ref('')
 const external = ref(false), copied = ref(false), showShare = ref(false)
 const rcpt2 = reactive({ name: '', phone: '' }), rcptMask = ref<any>(null) // 組織清單收件人：後端只回遮罩值，留空 = 不修改
+const loc = ref<GeoPoint | null>(null), locSaved = ref(false) // 據點座標：按「儲存位置」才送出
+const locDirty = computed(() => loc.value?.lat !== w.value?.location?.lat || loc.value?.lng !== w.value?.location?.lng)
+watch(loc, () => { locSaved.value = false })
 const addrOpen = ref(false), addrEl = ref<HTMLElement>()
 // fromItem：從品項表單過來填收件資訊，存好後自動回到品項表單（草稿由 ItemSheet 保留）
 let fromItem = false
@@ -61,6 +64,7 @@ async function load(quiet = false) {
   if (!quiet) loading.value = true
   try {
     const r = await api(`/wishlists/${id}`)
+    if (!quiet || !locDirty.value) loc.value = r.wishlist.location ?? null
     w.value = r.wishlist; items.value = r.items
     if (!quiet || !dirty.value) { // 背景重載（圖片輪詢、品項儲存後）不蓋掉還沒存的設定
       Object.assign(meta, { title: r.wishlist.title, description: r.wishlist.description ?? '', event_date: r.wishlist.event_date ?? '', closes_at: toLocalInput(r.wishlist.closes_at), show_claimer_names: r.wishlist.show_claimer_names, visibility: r.wishlist.visibility, claim_ttl_hours: r.wishlist.claim_ttl_hours, birthday_notify: !!r.wishlist.birthday_notify, surprise_mode: !!r.wishlist.surprise_mode })
@@ -113,6 +117,7 @@ async function saveRecipient() {
   if (!Object.keys(body).length) return
   if (await patchList(body)) { rcpt2.name = ''; rcpt2.phone = ''; rcptMask.value = await api(`/wishlists/${id}/shipping-address`).catch(() => null) }
 }
+async function saveLocation() { locSaved.value = await patchList({ location: loc.value }, '') } // 成功訊息顯示在位置欄位旁，不用設定區的 msg
 async function saveMeta() {
   surpriseErr.value = ''
   const surprise = !relief.value && meta.surprise_mode !== !!w.value?.surprise_mode // 只有變更才送
@@ -253,6 +258,12 @@ const closed = computed(() => w.value && ['closed', 'archived'].includes(w.value
       <section v-if="relief" class="c-card">
         <h2 class="c-h2">{{ $t(general ? 'org.relief.gSite' : 'org.relief.site') }}</h2>
         <p class="c-mute">{{ $t('org.relief.siteAddr') }}</p><p><a :href="mapsUrl(w.site_address)" target="_blank" rel="noopener">{{ w.site_address }}</a></p>
+        <form v-if="!general" class="c-mb16" @submit.prevent="saveLocation">
+          <CreatorSiteLocationPicker v-model="loc" :disabled="w.status === 'archived'" />
+          <p v-if="locSaved" class="c-ok" role="status">{{ $t('lists.edit.saved') }}</p>
+          <button class="c-btn" :disabled="w.status === 'archived' || !locDirty">{{ $t('org.relief.locSave') }}</button>
+          <span v-if="locDirty" class="ed-unsaved" role="status">{{ $t('lists.edit.unsaved') }}</span>
+        </form>
         <label v-if="!general" class="c-field"><span>{{ $t('org.relief.permitLabel') }}</span>
           <select name="permit_id" :value="w.permit_id" @change="patchList({ permit_id: ($event.target as HTMLSelectElement).value })"><option v-for="p in permitOpts" :key="p.id" :value="p.id">{{ p.permit_no }} · {{ p.valid_from }} - {{ p.valid_to }}{{ p.valid_to < taipeiToday() ? ` (${$t('org.relief.permitExpiredOpt')})` : '' }}</option></select>
           <small class="c-mute">{{ $t('org.relief.permitResumeHint') }}</small>
@@ -366,7 +377,8 @@ const closed = computed(() => w.value && ['closed', 'archived'].includes(w.value
 .ed-side[open]>summary{border-bottom:1px solid var(--line);margin-bottom:6px}
 @media (max-width:767px){.ed-item .c-thumb{width:60px;height:60px}}
 .ed-dirty{align-items:center}
-.ed-dirty>span{font:600 12px/1.3 var(--mono);letter-spacing:.06em;color:var(--red-text)}
+.ed-dirty>span,.ed-unsaved{font:600 12px/1.3 var(--mono);letter-spacing:.06em;color:var(--red-text)}
 .ed-dirty>.c-btn{flex:none}
+.ed-unsaved{display:inline-block;margin-left:12px}
 .ed-why{flex:none;align-self:center;max-width:45%}
 </style>

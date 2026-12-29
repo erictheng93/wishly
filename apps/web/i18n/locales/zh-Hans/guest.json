@@ -358,10 +358,20 @@
       "date": "发生日期：{date}",
       "counties": "受灾县市：{list}",
       "loadMore": "加载更多",
-      "viewSite": "查看据点",
+      "viewSite": "前往据点",
       "orgLists": "公益清单",
       "pausedList": "此清单目前暂停收件，暂时无法认捐。",
-      "closedList": "此清单已结束收件，无法认捐。"
+      "closedList": "此清单已结束收件，无法认捐。",
+      "map": "据点地图",
+      "mapLow": "低或已满足",
+      "mapMissing": "另有 {n} 个据点未标注位置",
+      "mapZoomIn": "放大",
+      "mapZoomOut": "缩小",
+      "mapClose": "关闭",
+      "mapInfo": "显示或隐藏地图数据来源",
+      "mapWin": "按住 Ctrl 并滚动即可缩放地图",
+      "mapMac": "按住 ⌘ 并滚动即可缩放地图",
+      "mapTouch": "用双指移动地图"
     },
     "support": {
       "kind": "支持清单",

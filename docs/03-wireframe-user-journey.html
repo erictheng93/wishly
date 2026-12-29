@@ -1205,6 +1205,7 @@ flowchart TD
 
 <!-- 5.12 RELIEF MAP -->
 <h3 id="w-relief">5.12 救災地圖 /relief <span class="ph p2">P2-D</span></h3>
+<p class="small">未實作（D64）：本節的 <code>/relief</code> 跨事件地圖、bbox / near 查詢、需求彙總與標記叢集化仍延後。已實作的是事件頁 <code>/e/{slug}</code> 的據點地圖（有座標的據點才顯示標記，圖磚的兩個來源都載不出來時隱藏地圖、列表照舊）。</p>
 <div class="wf">
 <div><div class="phone" style="min-height:680px">
 <div class="st"><span>9:41</span><span></span></div>
@@ -2266,7 +2267,7 @@ flowchart TD
 <tr><td><code>RedeemOfferCard</code> <span class="ph p2">P2-B</span></td><td><code>offer: RewardOffer</code>, <code>stars: number</code>, <code>tier: string</code></td><td><code>redeem(offer)</code></td><td>狀態：available / insufficient-stars（顯示還差 x 星）/ tier-locked；成功後重抓 /rewards 與 /me/wallet</td></tr>
 <tr><td><code>BatchStatusStepper</code> <span class="ph p2">P2-C</span></td><td><code>status: BatchStatus</code></td><td>—</td><td>draft → invoiced → paid → issued；void 終點</td></tr>
 <tr><td><code>OrderUpdateSheet</code> <span class="ph p2">P2</span></td><td><code>order: PurchaseOrder</code></td><td><code>saved</code>, <code>close</code></td><td>僅 is_staff；狀態只能前進；failed 需原因</td></tr>
-<tr><td><code>ReliefMap</code> <span class="ph p2">P2</span></td><td><code>sites: Site[]</code>, <code>selectedId?: string</code></td><td><code>boundsChange(bbox)</code>, <code>select(id)</code></td><td>僅 client 渲染（<code>&lt;ClientOnly&gt;</code>）；叢集化</td></tr>
+<tr><td><code>ReliefMap</code> <span class="ph p2">P2</span></td><td><code>sites: Site[]</code></td><td>—</td><td>僅 client 渲染（<code>&lt;ClientOnly&gt;</code>）；事件頁使用，不做叢集化</td></tr>
 <tr><td><code>ReceiptSheet</code> <span class="ph p2">P2</span></td><td><code>item: Item</code>, <code>open</code></td><td><code>queued</code>, <code>saved</code></td><td>離線佇列狀態：saved | queued | failed</td></tr>
 </tbody></table></div>
 
@@ -2666,7 +2667,7 @@ async function waitTopup(before) {
 <li><b>SSE 在 LINE in-app browser 與 Cloudflare 的穩定性</b>：SSE 由 api.wishly.tw 提供（Cloudflare Tunnel 與 Traefik 的逾時與緩衝設定），需實測；輪詢退路已寫入 7.3。</li>
 <li><b>首次捐助 3 次點擊</b>：D50 起認捐需登入且不再填暱稱，首次訪客多一個登入步驟（LINE / Email OTP），點擊數與轉換率須在封閉測試觀察。</li>
 <li><b>OG 圖產生位置</b>：Cloudflare Pages Functions（satori）或後端 Rust（resvg）？影響字型（Noto Sans TC 檔案大，約數 MB）與冷啟動。</li>
-<li><b>地圖供應商</b>：MapLibre + 哪個圖磚來源（OSM 公共圖磚不適合商用流量；MapTiler、自架 PMTiles on R2）？</li>
+<li><b>地圖供應商</b>（已決，2026-12-29）：MapLibre；圖磚預設國土測繪中心 WMTS，失效時在瀏覽器自動改用 R2 上的 PMTiles；建置變數 <code>NUXT_PUBLIC_MAP_TILES</code> 可指定一開始就用 R2。</li>
 <li><b>manifest start_url</b>：靜態 manifest 只能選一個，目前以訪客的 /me/claims 為優先；建立者安裝後會落在此頁，是否可接受（可在頁面內依登入狀態導向 /dashboard）？</li>
 <li><b>上線前阻斷項（法規，D30）</b>：預收儲值款與售出的禮物卡屬「商品（服務）禮券」，履約保證範圍為「儲值點數 + 未兌換禮物卡 + 已兌換未使用的禮物卡點數」（贊助點數除外），細節由律師確認；不得記載使用期限（贊助點數與星星為無償贈與，可設期限，但須在條款載明）；點數單一用途、不得用戶間轉讓（禮物卡是「購買禮券贈送」，不是餘額互轉），以避免落入電子支付機構業務；發票開立時點（儲值時或兌換時）需會計師確認，企業禮券開立三聯式發票。前端據此：儲值、禮物卡頁固定顯示用途與不可轉讓說明，不顯示任何使用期限（贊助點數到期日除外）。</li>
 <li><b>禮物卡兌換後不可退現金</b>：需律師確認是否符合禮券定型化契約規範；如不符，退款對象改為原購買者，則「兌換後點數只能投入心願品項」的文案與 5.23 說明要一併調整。</li>

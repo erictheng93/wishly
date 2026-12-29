@@ -226,3 +226,128 @@ ssh root@<VPS>
     ```
 11. **驗證**：§1 的 `/healthz`、`/readyz`；`scripts/vps/verify-tunnel-only.sh`；手動走一次捐助；Dokploy 的 `db` compose 內容與磁碟上的檔案一致（§6 的 ⚠）。
 12. **收尾**：更新文件中的 VPS IP（本手冊、`deploy-verification`、本機 `~/.ssh/config`）；Linode 舊機若還在，確認刪除前已無需要的資料。
+
+## 9. 地圖圖磚：切換、更新、還原
+
+事件頁 `/e/{slug}` 的據點地圖與設定圖釘的地圖，**國土測繪中心失效時會在瀏覽器自動改用 R2，不需重新部署**；兩邊都失敗才隱藏地圖，據點列表與認捐不受影響。判定條件見 `docs/superpowers/specs/2026-12-29-relief-event-map-design.md`「自動切換」。
+
+建置時變數 `NUXT_PUBLIC_MAP_TILES` 決定先用哪個來源：
+
+| 值 | 先用的來源 |
+|---|---|
+| `nlsc`（預設） | 內政部國土測繪中心 WMTS。免申請，沒有公開的流量上限或可用性保證。官方 FAQ 不允許把一般圖層大量快取後再提供服務，**不可用我們的 CDN 代理**。失效時自動改用下一列 |
+| `pmtiles` | R2 `wishly-media` 的 `maps/`：`https://media.wishly.tw/maps/taiwan-20261228.pmtiles`。跳過國土測繪中心，失敗時不會退回 |
+
+### 9.1 何時手動改成 `pmtiles`
+
+平常不用動。只有國土測繪中心**長時間**故障時才值得改：對方不回應時，每個分頁第一次開地圖要先等約 8 秒才會自動切換，直接指定 R2 可省去等待。恢復後切回 `nlsc`。
+
+在 `apps/web` 執行（必帶變數同 §2）：
+
+```sh
+# 切到 pmtiles
+NUXT_PUBLIC_MAP_TILES=pmtiles NUXT_PUBLIC_TURNSTILE_SITE_KEY=0x4AAAAAAFYJ9opHhXnE6Dt_ npm run deploy
+# 切回 nlsc
+NUXT_PUBLIC_MAP_TILES=nlsc NUXT_PUBLIC_TURNSTILE_SITE_KEY=0x4AAAAAAFYJ9opHhXnE6Dt_ npm run deploy
+```
+
+部署後開一個有座標據點的事件頁，確認地圖、標記與來源標示。切到 `pmtiles` 期間，之後每次前端部署都要帶 `NUXT_PUBLIC_MAP_TILES=pmtiles`，否則會回到 `nlsc`。
+
+### 9.2 演練（開放 `ORGS_ENABLED` 前必做）
+
+預覽站需要一個可連到的後端（`ORGS_ENABLED` 開啟、有事件與帶座標的上線據點；做法見 README「臨時公開測試」）。
+
+1. 部署到預覽站：
+   ```sh
+   NUXT_PUBLIC_MAP_TILES=nlsc NUXT_API_PROXY=https://<後端網址> npm run deploy:preview
+   ```
+2. 開事件頁，右下角來源標示應為內政部國土測繪中心，且沒有 `media.wishly.tw/maps/` 的請求。
+3. **驗證自動切換**：在開發者工具封鎖 `wmts.nlsc.gov.tw`（Chrome：Network → 對任一圖磚按右鍵 → Block request domain），重新整理，數秒內應自動改用 R2。檢查：地圖出現；切換繁中、簡中、英、越、印尼五語，地名跟著介面語言；標記可點、小卡可前往據點；開發者工具的 `.pmtiles` 請求回 206；右下角來源標示為 OpenStreetMap、Protomaps。看完解除封鎖。
+4. **驗證直接用 R2**：再部署一次並開事件頁，來源標示一開始就是 OpenStreetMap，且沒有 `wmts.nlsc.gov.tw` 的請求：
+   ```sh
+   NUXT_PUBLIC_MAP_TILES=pmtiles NUXT_API_PROXY=https://<後端網址> npm run deploy:preview
+   ```
+5. 記錄第 3 步從重新整理到 R2 地圖出現的時間。
+
+### 9.3 更新圖磚
+
+檔名帶日期、快取為 immutable：一律上傳新檔再改檔名，不覆蓋舊檔。
+
+**R2 的檔案隨時可能被用到**，即使線上設定是 `nlsc`：不可先刪舊檔再部署，否則國土測繪中心一失效，地圖就會消失。`maps/fonts/`、`maps/sprites/` 也一樣。
+
+1. 確認登入帳號：`npx wrangler whoami`（在 `apps/web`）。
+2. 在新的空目錄寫下裁切範圍 `region.geojson`（本島與澎湖、金門、馬祖）：
+   ```json
+   {
+     "type": "Feature",
+     "properties": {},
+     "geometry": {
+       "type": "MultiPolygon",
+       "coordinates": [
+         [[[119.2, 21.8], [122.2, 21.8], [122.2, 25.4], [119.2, 25.4], [119.2, 21.8]]],
+         [[[118.13, 24.36], [118.52, 24.36], [118.52, 24.56], [118.13, 24.56], [118.13, 24.36]]],
+         [[[119.85, 25.9], [120.55, 25.9], [120.55, 26.42], [119.85, 26.42], [119.85, 25.9]]]
+       ]
+     }
+   }
+   ```
+3. 在同一目錄裁切（`<YYYYMMDD>` 是 Protomaps 的每日建置日期）：
+   ```sh
+   docker run --rm -v "$PWD":/data protomaps/go-pmtiles extract \
+     https://build.protomaps.com/<YYYYMMDD>.pmtiles /data/taiwan-<YYYYMMDD>.pmtiles \
+     --region=/data/region.geojson --maxzoom=15
+   ```
+4. 檔案須小於 300 MiB（wrangler 單檔上限），然後上傳：
+   ```sh
+   npx wrangler r2 object put wishly-media/maps/taiwan-<YYYYMMDD>.pmtiles --remote \
+     --file <輸出檔的絕對路徑> --cache-control "public, max-age=31536000, immutable"
+   ```
+5. 把 `apps/web/app/utils/mapStyle.ts` 的 `PMTILES_FILE` 改成新檔名後部署（先照 §9.2 在預覽站看過）。
+6. 舊檔保留到新版部署並確認正常，且已開著舊版頁面的使用者大致離開（至少隔天）再刪。**還原**：把 `PMTILES_FILE` 改回舊檔名重新部署。
+
+字型與圖示在 `maps/fonts/`、`maps/sprites/`（取自 `protomaps/basemaps-assets`）。
+
+### 9.4 R2 CORS
+
+`wrangler r2 bucket cors set` 是**整份取代**，必須同時保留圖片上傳的 `PUT` 規則。先用 `npx wrangler r2 bucket cors list wishly-media` 存下現有設定，再寫 `cors.json`：
+
+```json
+{
+  "rules": [
+    {
+      "allowed": { "origins": ["https://wishly.tw"], "methods": ["PUT"], "headers": ["Content-Type"] },
+      "maxAgeSeconds": 3600
+    },
+    {
+      "allowed": { "origins": ["*"], "methods": ["GET", "HEAD"], "headers": ["Range", "If-Match"] },
+      "exposeHeaders": ["ETag", "Content-Range", "Content-Length"]
+    }
+  ]
+}
+```
+
+```sh
+npx wrangler r2 bucket cors set wishly-media --file cors.json
+# 驗證：Range 回 206 且帶 access-control-allow-origin
+curl -s -D - -o /dev/null -H 'Origin: https://wishly.tw' -H 'Range: bytes=0-99' \
+  https://media.wishly.tw/maps/taiwan-20261228.pmtiles
+```
+
+改完另外在網站實際上傳一張圖片，確認 `PUT` 仍可用。
+
+### 9.5 部署順序（據點座標首次上線）
+
+**後端先上線並驗證，再部署前端。** 前端先上線時，舊後端會有兩種結果：
+
+- 建立據點時帶座標：整筆回 422（`NewSite` 有 `deny_unknown_fields`），據點建不起來。
+- 編輯頁按「儲存位置」：舊後端忽略不認得的 `location`，畫面顯示已儲存，實際沒有存。
+
+這次沒有新路由，不能用 401 / 404 判斷後端版本，改用下列方式確認：
+
+- **組織功能已開啟**：找一個有上線據點的事件，看 `sites[]` 有沒有 `location` 鍵（值可以是 `null`）：
+  ```sh
+  curl -s https://api.wishly.tw/api/v1/public/relief-events/<slug> | jq '.sites[0] | has("location")'   # true
+  ```
+- **組織功能關閉**（`ORGS_ENABLED` 未開）：該端點一律回 404，看不出版本。改照 §1 第 2 步與 §5，確認 `latest` 的 commit SHA 已包含據點座標的 commit，且 Dokploy 執行中的映像就是它，`/healthz` 回 200。
+
+回滾時順序相反：先切回前端，再回滾後端。

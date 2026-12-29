@@ -6,7 +6,7 @@ use crate::{
     orgs::{audit_user, require_role},
     session::CurrentUser,
     validate,
-    wishlists::{check_phone, load_owned, new_slug, save_address, OPEN_SQL, W, WCOLS},
+    wishlists::{check_phone, load_owned, location, new_slug, save_address, OPEN_SQL, W, WCOLS},
     AppState,
 };
 use axum::{
@@ -57,6 +57,7 @@ struct NewSite {
     recipient_name: Option<String>,
     recipient_phone: Option<String>,
     claim_ttl_hours: Option<i64>,
+    location: Option<Value>,
 }
 
 /// 必填字串：trim、字元檢查、長度 min..=max
@@ -133,6 +134,16 @@ async fn create(
         )
     };
 
+    let loc = b.location.as_ref().map(location).transpose()?.flatten();
+    if general && loc.is_some() {
+        return Err(AppError::invalid(
+            "/location",
+            "NOT_APPLICABLE",
+            "只有救災據點可設定此欄位",
+        ));
+    }
+    let (lat, lng) = loc.unzip();
+
     // tx 外計數，429 不被 rollback
     crate::ratelimit::check_pool(&st.pool, &format!("org-site:{}", u.id), 20, 3600).await?;
     for _ in 0..5 {
@@ -177,11 +188,11 @@ async fn create(
         // 上限檢查併進 INSERT（不多一次往返）。已持有的鎖只有事件 FOR SHARE，並行建立互不互斥，
         // 所以上限是軟性的：並行時可能多出幾筆，不為此升級鎖
         let r = sqlx::query_scalar::<_, Uuid>(
-            "INSERT INTO wishlists (owner_id, type, visibility, status, slug, title, description, claim_ttl_hours, org_id, event_id, permit_id, site_address, site_status)
-             SELECT $1,'relief','public','draft',$2,$3,$4,$5,$6,$7,$8,$9,'active'
+            "INSERT INTO wishlists (owner_id, type, visibility, status, slug, title, description, claim_ttl_hours, org_id, event_id, permit_id, site_address, site_status, site_lat, site_lng)
+             SELECT $1,'relief','public','draft',$2,$3,$4,$5,$6,$7,$8,$9,'active',$11,$12
               WHERE (SELECT count(*) FROM wishlists WHERE org_id = $6 AND site_status <> 'closed' AND deleted_at IS NULL) < $10
              RETURNING id")
-            .bind(u.id).bind(new_slug()).bind(&title).bind(&description).bind(ttl as i32).bind(org).bind(event).bind(permit).bind(&site_address).bind(MAX_OPEN_SITES)
+            .bind(u.id).bind(new_slug()).bind(&title).bind(&description).bind(ttl as i32).bind(org).bind(event).bind(permit).bind(&site_address).bind(MAX_OPEN_SITES).bind(lat).bind(lng)
             .fetch_optional(&mut *tx).await;
         let id = match r {
             Ok(Some(id)) => id,

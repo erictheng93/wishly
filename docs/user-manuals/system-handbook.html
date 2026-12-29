@@ -160,7 +160,7 @@ th{background:var(--bg-alt);white-space:nowrap}
 <tr><td>自動儲值</td><td><span class="tag plan">規劃中</span></td><td>後端有設定端點，尚無前端頁面</td></tr>
 <tr><td>電子禮物卡、回饋星星、企業禮券</td><td><span class="tag plan">規劃中</span></td><td>P2-B / P2-C，無對應 migration</td></tr>
 <tr><td>目錄商品自動下單</td><td><span class="tag plan">規劃中</span></td><td>目前僅人工代購（<code>concierge</code>）流程由營運操作採購單</td></tr>
-<tr><td>救災 <code>relief</code> 據點與組織</td><td><span class="tag live">已上線（第一段）</span></td><td>0041：組織申請 / 審核、成員、事件、據點、實收；由 <code>ORGS_ENABLED</code> 控制（production 預設關）。地圖、捐款收據延後（D63、D64）。一般 <code>POST /wishlists</code> 仍不能建 relief，據點走 <code>POST /orgs/{id}/sites</code></td></tr>
+<tr><td>救災 <code>relief</code> 據點與組織</td><td><span class="tag live">已上線（第一段）</span></td><td>0041：組織申請 / 審核、成員、事件、據點、實收；由 <code>ORGS_ENABLED</code> 控制（production 預設關）。據點可選填座標，事件頁有地圖（#200）；bbox / near、<code>/relief</code> 地圖與捐款收據延後（D63、D64）。一般 <code>POST /wishlists</code> 仍不能建 relief，據點走 <code>POST /orgs/{id}/sites</code></td></tr>
 <tr><td>LINE Messaging API 通知</td><td><span class="tag plan">規劃中</span></td><td>目前通知為站內與 Email（LINE 登入帳號同樣有站內通知）</td></tr>
 </table>
 <div class="box warn"><b class="t">上線前阻擋項（README 2026-10-12 查核）</b>
@@ -909,6 +909,7 @@ RETURNING qty_needed, qty_claimed;
 <tr><th>變數</th><th>說明</th></tr>
 <tr><td><code>NUXT_PUBLIC_API_BASE</code></td><td>API 網址；dev 預設 <code>http://localhost:8080</code>，所有 production build（不限 <code>npm run deploy</code>）預設 <code>https://api.wishly.tw</code></td></tr>
 <tr><td><code>NUXT_PUBLIC_TURNSTILE_SITE_KEY</code></td><td>檢舉用；<b>正式部署必填</b>，<code>npm run deploy</code> 缺少會中止</td></tr>
+<tr><td><code>NUXT_PUBLIC_MAP_TILES</code></td><td>據點地圖先用哪個圖磚來源，建置時寫入：<code>nlsc</code>（預設，國土測繪中心，失效時自動改用 R2）或 <code>pmtiles</code>（一開始就用 R2）；見 <code>docs/deploy-runbook.md</code></td></tr>
 <tr><td><code>NUXT_DEMO</code></td><td>僅 <code>deploy:demo</code> 設為 1，啟用 <code>/s/demo</code> 假資料；<b>勿給真實使用者</b></td></tr>
 <tr><td><code>NUXT_NATIVE</code>、<code>NUXT_PUBLIC_SITE_URL</code></td><td>原生殼建置（純 SPA）與分享連結網域</td></tr>
 </table>
@@ -1118,7 +1119,7 @@ npm run e2e:headed                                                  # 顯示瀏�
 </table>
 <h3>14.3 已知限制與規劃中事項</h3>
 <ul>
-<li>點數來源為營運發放與綠界儲值（<code>/me/topup</code>）；自動儲值、禮物卡、回饋星星、企業禮券、目錄商品自動下單、LINE Messaging API 通知皆未實作。relief 救災第一段已上線（見上表），地圖、捐款收據尚未實作（2026-10-29 角色流程模擬，見 <code>docs/role-flows/</code>）。</li>
+<li>點數來源為營運發放與綠界儲值（<code>/me/topup</code>）；自動儲值、禮物卡、回饋星星、企業禮券、目錄商品自動下單、LINE Messaging API 通知皆未實作。relief 救災第一段已上線（見上表），<code>/relief</code> 跨事件地圖、bbox / near 查詢、捐款收據尚未實作（2026-10-29 角色流程模擬，見 <code>docs/role-flows/</code>）。</li>
 <li>訪客登入後，其先前 guest 捐助<b>不會合併</b>到使用者帳號（契約待決問題）；D50 後舊訪客捐助僅保留管理權（查看、取消、減量），不可增量。</li>
 <li>兩個既有帳號不會因綁定而合併資料。</li>
 <li>驚喜模式對建立者本人為前端軟性遮罩（契約 D4）。</li>
