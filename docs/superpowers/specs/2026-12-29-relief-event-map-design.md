@@ -1,7 +1,7 @@
 # 據點座標與事件頁地圖設計（#200）
 
 日期：2026-12-29
-狀態：待負責人核可
+狀態：負責人已核可（2026-12-29）
 範圍：#200 最後一項（#91 c、PRD D64 的延後項）。同 issue 的「多輪對話、附件、指派」與「未登入者查詢進度」已由 #276 完成。
 
 ## 目的
@@ -61,7 +61,7 @@
 | `NUXT_PUBLIC_MAP_TILES` | 來源 | 標示 |
 |---|---|---|
 | `nlsc`（預設） | WMTS 點陣圖磚。中文介面用 `EMAP01`（灰階），en / vi / id 用 `EMAP8`（英文） | 內政部國土測繪中心 |
-| `pmtiles` | `https://media.wishly.tw/maps/` 的 PMTiles，`@protomaps/basemaps` 灰階樣式，地名依介面語言 | © OpenStreetMap、Protomaps |
+| `pmtiles` | `https://media.wishly.tw/maps/` 的 PMTiles，`@protomaps/basemaps` 的 `white` 樣式並加深路名與道路，地名依介面語言 | © OpenStreetMap、Protomaps |
 
 這是建置時變數，與 `NUXT_PUBLIC_API_BASE` 相同；切換方式是改值後重新 `npm run deploy`。`pmtiles` 與 `@protomaps/basemaps` 只在該模式動態載入。
 
@@ -134,4 +134,9 @@ CORS 設定是整份取代，所以**必須保留現有規則**（`https://wishl
 ## 風險
 
 - 國土測繪中心在災時可能變慢或中斷。地圖隱藏後列表仍可用，營運可切到 R2，但需要一次重新部署。
-- MapLibre v6 以獨立檔案載入 worker，要用 Vite 的資源網址設定 `setWorkerUrl`；實作的第一步先驗證正式建置可用。
+
+## 實作前驗證（2026-12-29）
+
+- **正式建置：通過。** `nuxt build`（cloudflare_pages）加 `wrangler pages dev`，MapLibre 6.23.1 對兩種來源都載入到 `idle`、無錯誤。worker 必須以 `import('maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url')` 取得網址再呼叫 `setWorkerUrl`。
+- **花蓮、臺東圖資：兩者皆可辨識。** 比對光復、富世、利稻、紅葉與馬遠、嘉蘭一帶。國土測繪中心較完整（巷弄、學校、郵局）；Protomaps 的道路、河川、聚落形狀與地名齊全，足以當備援。
+- **樣式：** `grayscale` 太暗、路名難讀；`light` 的大片綠色會干擾標記。採用 `white`，外觀最接近 `EMAP01`。
