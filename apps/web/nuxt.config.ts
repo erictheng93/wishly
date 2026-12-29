@@ -44,7 +44,7 @@ export default defineNuxtConfig({
       siteUrl: process.env.NUXT_PUBLIC_SITE_URL ?? 'https://wishly.tw',
       // 客服信箱（「請聯絡客服」的去處）；建置時寫入，理由同上
       supportEmail: process.env.NUXT_PUBLIC_SUPPORT_EMAIL ?? 'support@wishly.tw',
-      // 地圖圖磚來源：nlsc（國土測繪中心）或 pmtiles（R2 備援），見 utils/mapStyle.ts
+      // 地圖圖磚來源：nlsc（國土測繪中心，失效時自動改用 R2）或 pmtiles（一開始就用 R2），見 utils/mapStyle.ts
       mapTiles: process.env.NUXT_PUBLIC_MAP_TILES ?? 'nlsc' },
   },
   // 創建者頁面靠 cookie 驗證，只在 client 渲染；/s/** 維持 SSR（OG 預覽）

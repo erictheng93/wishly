@@ -909,7 +909,7 @@ RETURNING qty_needed, qty_claimed;
 <tr><th>變數</th><th>說明</th></tr>
 <tr><td><code>NUXT_PUBLIC_API_BASE</code></td><td>API 網址；dev 預設 <code>http://localhost:8080</code>，所有 production build（不限 <code>npm run deploy</code>）預設 <code>https://api.wishly.tw</code></td></tr>
 <tr><td><code>NUXT_PUBLIC_TURNSTILE_SITE_KEY</code></td><td>檢舉用；<b>正式部署必填</b>，<code>npm run deploy</code> 缺少會中止</td></tr>
-<tr><td><code>NUXT_PUBLIC_MAP_TILES</code></td><td>據點地圖圖磚來源，建置時寫入：<code>nlsc</code>（預設，國土測繪中心）或 <code>pmtiles</code>（R2 備援）；切換見 <code>docs/deploy-runbook.md</code></td></tr>
+<tr><td><code>NUXT_PUBLIC_MAP_TILES</code></td><td>據點地圖先用哪個圖磚來源，建置時寫入：<code>nlsc</code>（預設，國土測繪中心，失效時自動改用 R2）或 <code>pmtiles</code>（一開始就用 R2）；見 <code>docs/deploy-runbook.md</code></td></tr>
 <tr><td><code>NUXT_DEMO</code></td><td>僅 <code>deploy:demo</code> 設為 1，啟用 <code>/s/demo</code> 假資料；<b>勿給真實使用者</b></td></tr>
 <tr><td><code>NUXT_NATIVE</code>、<code>NUXT_PUBLIC_SITE_URL</code></td><td>原生殼建置（純 SPA）與分享連結網域</td></tr>
 </table>

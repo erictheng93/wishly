@@ -4,7 +4,7 @@
 
 **Goal:** 救災據點可選填座標，事件頁以地圖顯示各據點位置與急迫度。
 
-**Architecture:** `wishlists` 加兩個可空欄位，沿用契約既有的 `location` 欄位讀寫。前端用 MapLibre，圖磚來源只由 `utils/mapStyle.ts` 決定：預設國土測繪中心，備援為 R2 上的 PMTiles，以建置變數切換。
+**Architecture:** `wishlists` 加兩個可空欄位，沿用契約既有的 `location` 欄位讀寫。前端用 MapLibre，圖磚來源只由 `utils/mapStyle.ts` 決定：預設國土測繪中心，備援為 R2 上的 PMTiles，失效時自動切換（2026-12-29 負責人改為自動；原計畫為以建置變數切換，以設計規格為準）。
 
 **Tech Stack:** Rust（axum + sqlx）、PostgreSQL 16、Nuxt 4、maplibre-gl 6、pmtiles 4、@protomaps/basemaps 5、Cloudflare R2
 
@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - 座標選填；範圍緯度 21.7–26.5、經度 118.0–122.3；只有 `event_id` 有值的據點可設。
-- 不用 PostGIS、不接 geocoding、不做自動換圖磚來源、不改 `src-tauri`。
+- 不用 PostGIS、不接 geocoding、不改 `src-tauri`。
 - 地圖失敗時據點列表與認捐不受影響；e2e 與 CI 不連外部圖磚服務。
 - 稽核、日誌不得出現座標值。
 - 文案五語齊全（zh-Hant、zh-Hans、en、vi、id）；註解用繁體中文；提交不加 Claude 署名。

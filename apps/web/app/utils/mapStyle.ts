@@ -1,4 +1,4 @@
-// 唯一知道地圖圖磚來源的檔案。來源是建置時變數 NUXT_PUBLIC_MAP_TILES：預設國土測繪中心，'pmtiles' 為 R2 上的備援
+// 唯一知道地圖圖磚來源的檔案。來源是建置時變數 NUXT_PUBLIC_MAP_TILES：預設國土測繪中心，失效時由 useSiteMap 自動改用 R2 上的 pmtiles；設 'pmtiles' 則一開始就用 R2
 import type { StyleSpecification } from 'maplibre-gl'
 
 export type MapTiles = 'nlsc' | 'pmtiles'
