@@ -26,9 +26,10 @@ export function useSiteMap(label: string, view: () => Partial<MapOptions>, ready
       })
       map.touchZoomRotate.disableRotation(); map.keyboard.disableRotation()
       map.addControl(new m.NavigationControl({ showCompass: false }), 'top-right')
-      // 以「第一次 idle 時有沒有任何圖磚成功」判斷，不看 error 事件：MapLibre 遇到 404 圖磚不發 error，只發帶 errored 圖磚的 sourcedata
+      // 以「第一次 idle 時有沒有任何圖磚成功」判斷，不看 error 事件：MapLibre 遇到 404 圖磚不發 error，只發帶 errored 圖磚的 sourcedata；
+      // 國土測繪中心缺圖時回 200 加 0 位元組，MapLibre 換成 1×1 透明材質並算成功（向量圖磚沒有 texture，不受影響）
       let ok = false
-      map.on('sourcedata', (e) => { if (e.tile && e.tile.state !== 'errored') ok = true })
+      map.on('sourcedata', (e) => { if (e.tile && e.tile.state !== 'errored' && e.tile.texture?.size[0] !== 1) ok = true })
       map.once('idle', () => { if (!ok) fail() })
       ready(m, map)
     } catch (e) { console.error(e); if (!gone) fail() }

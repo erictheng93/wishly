@@ -327,3 +327,20 @@ curl -s -D - -o /dev/null -H 'Origin: https://wishly.tw' -H 'Range: bytes=0-99' 
 ```
 
 改完另外在網站實際上傳一張圖片，確認 `PUT` 仍可用。
+
+### 9.5 部署順序（據點座標首次上線）
+
+**後端先上線並驗證，再部署前端。** 前端先上線時，舊後端會有兩種結果：
+
+- 建立據點時帶座標：整筆回 422（`NewSite` 有 `deny_unknown_fields`），據點建不起來。
+- 編輯頁按「儲存位置」：舊後端忽略不認得的 `location`，畫面顯示已儲存，實際沒有存。
+
+這次沒有新路由，不能用 401 / 404 判斷後端版本，改用下列方式確認：
+
+- **組織功能已開啟**：找一個有上線據點的事件，看 `sites[]` 有沒有 `location` 鍵（值可以是 `null`）：
+  ```sh
+  curl -s https://api.wishly.tw/api/v1/public/relief-events/<slug> | jq '.sites[0] | has("location")'   # true
+  ```
+- **組織功能關閉**（`ORGS_ENABLED` 未開）：該端點一律回 404，看不出版本。改照 §1 第 2 步與 §5，確認 `latest` 的 commit SHA 已包含據點座標的 commit，且 Dokploy 執行中的映像就是它，`/healthz` 回 200。
+
+回滾時順序相反：先切回前端，再回滾後端。

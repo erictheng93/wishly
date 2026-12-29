@@ -262,6 +262,7 @@ const closed = computed(() => w.value && ['closed', 'archived'].includes(w.value
           <CreatorSiteLocationPicker v-model="loc" :disabled="w.status === 'archived'" />
           <p v-if="locSaved" class="c-ok" role="status">{{ $t('lists.edit.saved') }}</p>
           <button class="c-btn" :disabled="w.status === 'archived' || !locDirty">{{ $t('org.relief.locSave') }}</button>
+          <span v-if="locDirty" class="ed-unsaved" role="status">{{ $t('lists.edit.unsaved') }}</span>
         </form>
         <label v-if="!general" class="c-field"><span>{{ $t('org.relief.permitLabel') }}</span>
           <select name="permit_id" :value="w.permit_id" @change="patchList({ permit_id: ($event.target as HTMLSelectElement).value })"><option v-for="p in permitOpts" :key="p.id" :value="p.id">{{ p.permit_no }} · {{ p.valid_from }} - {{ p.valid_to }}{{ p.valid_to < taipeiToday() ? ` (${$t('org.relief.permitExpiredOpt')})` : '' }}</option></select>
@@ -376,7 +377,8 @@ const closed = computed(() => w.value && ['closed', 'archived'].includes(w.value
 .ed-side[open]>summary{border-bottom:1px solid var(--line);margin-bottom:6px}
 @media (max-width:767px){.ed-item .c-thumb{width:60px;height:60px}}
 .ed-dirty{align-items:center}
-.ed-dirty>span{font:600 12px/1.3 var(--mono);letter-spacing:.06em;color:var(--red-text)}
+.ed-dirty>span,.ed-unsaved{font:600 12px/1.3 var(--mono);letter-spacing:.06em;color:var(--red-text)}
 .ed-dirty>.c-btn{flex:none}
+.ed-unsaved{display:inline-block;margin-left:12px}
 .ed-why{flex:none;align-self:center;max-width:45%}
 </style>
