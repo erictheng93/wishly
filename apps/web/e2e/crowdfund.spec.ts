@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { createList, loginBrowser, makeStaff, registerUser, sql, type User } from './helpers'
+import { hydrated } from './support/hydrate'
 
 // P2-A 心願眾籌：真實 API + Web + DB，跑完「設定 → 發點 → 贊助 → 撤回 → 達標 → 捐款者名單 → 採購 → 差額退回」與「截止後轉投」。
 // 每個測試自建使用者與清單，可平行。
@@ -39,7 +40,8 @@ test('眾籌完整旅程：收件資訊 → 建立眾籌品項 → 發點 → �
     registerUser({ name: '阿美', tag: 'cfa' }), registerUser({ name: '阿本', tag: 'cfb' }),
   ])
   makeStaff(staff.email)
-  const list = await createList(owner, { title: `推車眾籌 ${Date.now()}`, showNames: true, items: [{ title: '奶瓶', qty: 2 }], publish: false })
+  const listTitle = `推車眾籌 ${Date.now()}`
+  const list = await createList(owner, { title: listTitle, showNames: true, items: [{ title: '奶瓶', qty: 2 }], publish: false })
 
   // ---- 建立者：沒填收件資訊時不能建眾籌品項；填完後建立並發佈 ----
   const op = await pageAs(browser, owner)
@@ -90,7 +92,7 @@ test('眾籌完整旅程：收件資訊 → 建立眾籌品項 → 發點 → �
 
   // ---- 未登入訪客按贊助 → 導去登入 ----
   const guest = await (await browser.newContext()).newPage()
-  await guest.goto(`/s/${slug}`)
+  await guest.goto(`/s/${slug}`); await hydrated(guest)
   await card(guest, '嬰兒推車').getByRole('button', { name: '心願眾籌' }).click()
   await expect(guest).toHaveURL(/\/login\?redirect=/)
 
@@ -126,7 +128,7 @@ test('眾籌完整旅程：收件資訊 → 建立眾籌品項 → 發點 → �
 
   // ---- 阿本：匿名贊助剩餘的 400，剛好達標 ----
   const bp = await pageAs(browser, ben)
-  await bp.goto(`/s/${slug}`)
+  await bp.goto(`/s/${slug}`); await hydrated(bp)
   await card(bp, '嬰兒推車').getByRole('button', { name: '心願眾籌' }).click()
   const bf = bp.getByRole('dialog')
   await expect(bf).toBeVisible()
@@ -152,7 +154,7 @@ test('眾籌完整旅程：收件資訊 → 建立眾籌品項 → 發點 → �
   // ---- 營運：採購單 → 下單（實際 900，差額 100 依比例退回）→ 出貨 → 送達 ----
   await sp.goto('/admin/orders')
   await sp.getByLabel('狀態').selectOption({ label: '全部' }) // 預設只看待下單（工作佇列），推進後會離開該篩選
-  const order = sp.locator('article', { hasText: '嬰兒推車' })
+  const order = sp.locator('article', { hasText: listTitle }) // 採購單列表是全站的，用清單名稱才不會對到別的測試
   await expect(order).not.toContainText(ADDR.address) // 列表不外洩明文
   await order.getByRole('button', { name: '顯示收件資訊' }).click() // 點擊才解密並寫 order.view_address 稽核
   await expect(order).toContainText(ADDR.address)
