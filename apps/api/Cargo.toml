@@ -14,15 +14,16 @@ uuid = { version = "1", features = ["serde", "v4"] }
 sha2 = "0.11"
 sha1 = "0.11"
 chrono = { version = "0.4", features = ["serde"] }
-tower-http = { version = "0.6", features = ["cors", "trace"] }
+tower-http = { version = "0.7", features = ["cors", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-rand = "0.8"
-base64 = "0.22"
+rand = "0.10"
+base64 = "0.23"
 hmac = "0.13"
 hex = "0.4"
 subtle = "2"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# TLS 根憑證取自作業系統（映像由 distroless/cc 提供），不再編進執行檔
+reqwest = { version = "0.13", default-features = false, features = ["form", "json", "rustls"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }

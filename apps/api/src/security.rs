@@ -8,7 +8,6 @@ use axum::{
     Json, Router,
 };
 use hmac::{Hmac, KeyInit, Mac};
-use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha1::Sha1;
@@ -201,8 +200,7 @@ async fn totp_setup(u: CurrentUser, State(st): State<AppState>) -> Result<Json<V
     staff_only(&u)?;
     // 被盜的 session 不可綁上竊賊自己的驗證器
     crate::identities::require_fresh_session(&st.pool, u.session_id).await?;
-    let mut secret = [0u8; 20];
-    rand::thread_rng().fill_bytes(&mut secret);
+    let secret: [u8; 20] = rand::random();
     let email: Option<Option<String>> = sqlx::query_scalar(
         "UPDATE users SET totp_secret=$2, totp_last_step=NULL WHERE id=$1 AND totp_enabled_at IS NULL RETURNING email",
     )
@@ -243,8 +241,7 @@ const RECOVERY_CODES: usize = 10;
 const RECOVERY_LEN: usize = 28;
 
 fn recovery_code() -> String {
-    let mut b = [0u8; 20];
-    rand::thread_rng().fill_bytes(&mut b);
+    let b: [u8; 20] = rand::random();
     let s = base32(&b).to_lowercase(); // 32 字元，取 28（140 bits）
     s.as_bytes()[..RECOVERY_LEN]
         .chunks(4)

@@ -14,7 +14,6 @@ use axum::{
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use hmac::{Hmac, KeyInit, Mac};
-use rand::{Rng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -114,8 +113,7 @@ pub(crate) async fn new_session(
             return Err(crate::auth_ext::bad_credentials());
         }
     }
-    let mut b = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut b);
+    let b: [u8; 32] = rand::random();
     let token = B64.encode(b);
     let ip = crate::security::inet(ip);
     let sid: Uuid = sqlx::query_scalar("INSERT INTO sessions (user_id, token_hash, user_agent, ip, expires_at) VALUES ($1,$2,$3,$4::inet, now() + make_interval(days => $5)) RETURNING id")
@@ -407,7 +405,7 @@ pub(crate) async fn issue_otp_in_tx(
     if cnt >= 20 {
         return Err(rate_limited(600));
     }
-    let code = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000u32));
+    let code = format!("{:06}", rand::random_range(0..1_000_000u32));
     let id: Uuid = sqlx::query_scalar("INSERT INTO otp_challenges (email, code_hash, expires_at, purpose, pending_password_hash, pending_display_name, link_user_id, link_session_hash, bound) VALUES ($1,$2, now() + make_interval(secs => $3),$4,$5,$6,$7,$8,$9) RETURNING id")
         .bind(email).bind(code_hash(&code, &pepper())).bind(OTP_TTL_SECS as f64).bind(purpose).bind(pw_hash).bind(name).bind(owner).bind(session_hash).bind(bound).fetch_one(&mut **tx).await?;
     Ok((id, code))
@@ -1292,7 +1290,7 @@ pub(crate) fn safe_redirect(r: &str) -> bool {
 }
 pub(crate) fn rand_b64(n: usize) -> String {
     let mut b = vec![0u8; n];
-    rand::thread_rng().fill_bytes(&mut b);
+    rand::fill(&mut b[..]);
     B64.encode(b)
 }
 
