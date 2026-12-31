@@ -9,7 +9,6 @@ use axum::{
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
-use rand::Rng;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sqlx::PgPool;
@@ -316,9 +315,8 @@ pub(crate) async fn load_owned(pool: impl sqlx::PgExecutor<'_>, id: Uuid, user: 
 
 pub(crate) fn new_slug() -> String {
     const A: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    let mut r = rand::thread_rng();
     (0..10)
-        .map(|_| A[r.gen_range(0..A.len())] as char)
+        .map(|_| A[rand::random_range(0..A.len())] as char)
         .collect()
 }
 

@@ -130,7 +130,7 @@ pub fn encrypt(
     Ok(out)
 }
 
-/// 隨機 P-256 私鑰（p256 0.14 的 rand_core 與專案的 rand 0.8 不相容，直接用 32 隨機 bytes；超出曲線階數時重抽）
+/// 隨機 P-256 私鑰（32 隨機 bytes；超出曲線階數時重抽）
 pub fn random_key() -> SecretKey {
     loop {
         if let Ok(k) = SecretKey::from_slice(&rand::random::<[u8; 32]>()) {

@@ -14,7 +14,6 @@ use axum::{
     Json, Router,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::FromRow;
@@ -34,8 +33,7 @@ pub enum Actor {
 
 /// 32 bytes 隨機（base64url）；回傳 (明文, hash)
 pub fn new_token() -> (String, Vec<u8>) {
-    let mut b = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut b);
+    let b: [u8; 32] = rand::random();
     let t = URL_SAFE_NO_PAD.encode(b);
     let h = hash_token(&t);
     (t, h)
