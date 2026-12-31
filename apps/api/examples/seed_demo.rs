@@ -1,9 +1,6 @@
 //! 本機測試帳號：cargo run --example seed_demo
 //! demo@demo.com / demo123（只有 dev；密碼 7 碼，不符註冊規則，所以直接寫 DB），並附一份示範清單。可重複執行。
-use argon2::{
-    password_hash::{rand_core::OsRng, SaltString},
-    Argon2, PasswordHasher,
-};
+use argon2::{Argon2, PasswordHasher};
 
 #[tokio::main]
 async fn main() {
@@ -15,7 +12,7 @@ async fn main() {
         .await
         .unwrap();
     let hash = Argon2::default()
-        .hash_password(b"demo123", &SaltString::generate(&mut OsRng))
+        .hash_password(b"demo123")
         .unwrap()
         .to_string();
     let uid: uuid::Uuid = sqlx::query_scalar(

@@ -4,10 +4,7 @@ use crate::{
     error::AppError,
     AppState,
 };
-use argon2::{
-    password_hash::{rand_core::OsRng, SaltString},
-    Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
-};
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
@@ -32,7 +29,7 @@ pub fn routes() -> Router<AppState> {
 // ---------- 密碼 ----------
 pub(crate) fn hash_pw(p: &str) -> Result<String, AppError> {
     Argon2::default()
-        .hash_password(p.as_bytes(), &SaltString::generate(&mut OsRng))
+        .hash_password(p.as_bytes())
         .map(|h| h.to_string())
         .map_err(|e| {
             tracing::error!(error = %e, "argon2 hash");
@@ -746,5 +743,20 @@ mod argon_tests {
             "cancelled request released a running job's permit"
         );
         drop((held, released));
+    }
+}
+
+#[cfg(test)]
+mod password_compat_tests {
+    /// argon2 0.5 寫進資料庫的雜湊；升級套件後既有使用者仍要能登入。
+    #[test]
+    fn verifies_hash_written_by_argon2_0_5() {
+        let old = "$argon2id$v=19$m=19456,t=2,p=1$XuiBcoOUE3LjlT7IrpUU2w$Dsf1Sty23AVYbq4j+JQV3cSpA1Mo7IhvuZtv7TKUGec";
+        assert!(super::verify_pw("舊密碼-correct-horse", old));
+        assert!(!super::verify_pw("wrong", old));
+        // 新雜湊的演算法與成本參數不可因升級而悄悄改變
+        assert!(super::hash_pw("x")
+            .unwrap()
+            .starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
     }
 }

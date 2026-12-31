@@ -7,7 +7,7 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -53,7 +53,7 @@ pub(crate) async fn audit<'e, E: sqlx::PgExecutor<'e>>(
 const STEP: u64 = 30;
 
 fn hotp(secret: &[u8], counter: u64) -> u32 {
-    let mut m = <Hmac<Sha1> as Mac>::new_from_slice(secret).expect("hmac 接受任意長度金鑰");
+    let mut m = <Hmac<Sha1>>::new_from_slice(secret).expect("hmac 接受任意長度金鑰");
     m.update(&counter.to_be_bytes());
     let h = m.finalize().into_bytes();
     let o = (h[19] & 0x0f) as usize;

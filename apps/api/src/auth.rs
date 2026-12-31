@@ -13,7 +13,7 @@ use axum::{
     Json, Router,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use rand::{Rng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1279,8 +1279,8 @@ pub async fn line_fetch_profile(
 }
 
 pub(crate) fn sign(payload: &str) -> String {
-    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(crate::config::get().oauth_secret.as_bytes())
-        .unwrap();
+    let mut m =
+        <Hmac<Sha256>>::new_from_slice(crate::config::get().oauth_secret.as_bytes()).unwrap();
     m.update(payload.as_bytes());
     hex::encode(m.finalize().into_bytes())
 }

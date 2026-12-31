@@ -268,12 +268,9 @@ async fn login_lockout_is_per_email_ip_with_email_cap(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    use argon2::{
-        password_hash::{rand_core::OsRng, SaltString},
-        Argon2, PasswordHasher,
-    };
+    use argon2::{Argon2, PasswordHasher};
     let h = Argon2::default()
-        .hash_password(b"correct-horse", &SaltString::generate(&mut OsRng))
+        .hash_password(b"correct-horse")
         .unwrap()
         .to_string();
     sqlx::query("INSERT INTO auth_identities (user_id, provider, provider_uid, email, password_hash) VALUES ($1,'email',$2,$2,$3)").bind(uid).bind(&email).bind(h).execute(&pool).await.unwrap();
@@ -541,12 +538,9 @@ async fn login_success_clears_lockout_but_keeps_failures_for_analytics(pool: PgP
             .fetch_one(&pool)
             .await
             .unwrap();
-    use argon2::{
-        password_hash::{rand_core::OsRng, SaltString},
-        Argon2, PasswordHasher,
-    };
+    use argon2::{Argon2, PasswordHasher};
     let h = Argon2::default()
-        .hash_password(b"correct-horse", &SaltString::generate(&mut OsRng))
+        .hash_password(b"correct-horse")
         .unwrap()
         .to_string();
     sqlx::query("INSERT INTO auth_identities (user_id, provider, provider_uid, email, password_hash) VALUES ($1,'email',$2,$2,$3)").bind(uid).bind(&email).bind(h).execute(&pool).await.unwrap();

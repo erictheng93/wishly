@@ -8,7 +8,7 @@ use axum::{
     Json, Router,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Sha256;
@@ -23,8 +23,8 @@ pub fn routes() -> Router<AppState> {
 
 // ---------- 一鍵退訂（4.13）：token = base64url("u|g:<id>:<exp>") . hex(HMAC-SHA256) ----------
 fn mac(msg: &str) -> Hmac<Sha256> {
-    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(crate::config::get().unsub_secret.as_bytes())
-        .unwrap();
+    let mut m =
+        <Hmac<Sha256>>::new_from_slice(crate::config::get().unsub_secret.as_bytes()).unwrap();
     m.update(msg.as_bytes());
     m
 }

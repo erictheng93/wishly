@@ -119,12 +119,9 @@ async fn otp_cooldown_ignores_consumed_challenges(pool: PgPool) {
 /// 複製 examples/seed_demo.rs 的帳號寫入邏輯
 #[sqlx::test(migrations = "../../db/migrations")]
 async fn seed_demo_account_can_login(pool: PgPool) {
-    use argon2::{
-        password_hash::{rand_core::OsRng, SaltString},
-        Argon2, PasswordHasher,
-    };
+    use argon2::{Argon2, PasswordHasher};
     let hash = Argon2::default()
-        .hash_password(b"demo123", &SaltString::generate(&mut OsRng))
+        .hash_password(b"demo123")
         .unwrap()
         .to_string();
     let uid: uuid::Uuid = sqlx::query_scalar("INSERT INTO users (display_name, email) VALUES ('Demo', 'demo@demo.com') ON CONFLICT (email) DO UPDATE SET deleted_at = NULL RETURNING id").fetch_one(&pool).await.unwrap();

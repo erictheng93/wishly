@@ -7,7 +7,7 @@ use axum::{
     Router,
 };
 use chrono::{DateTime, Duration, Utc};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -213,7 +213,7 @@ fn enc(s: &str, keep_slash: bool) -> String {
         .collect()
 }
 fn hmac(key: &[u8], msg: &str) -> Vec<u8> {
-    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(key).unwrap();
+    let mut m = <Hmac<Sha256>>::new_from_slice(key).unwrap();
     m.update(msg.as_bytes());
     m.finalize().into_bytes().to_vec()
 }
