@@ -2156,10 +2156,7 @@ async fn event_merge_vs_permit_review_no_deadlock(pool: PgPool) {
 }
 
 async fn password_account(pool: &PgPool) -> (Uuid, String, String) {
-    use argon2::{
-        password_hash::{rand_core::OsRng, SaltString},
-        Argon2, PasswordHasher,
-    };
+    use argon2::{Argon2, PasswordHasher};
     let u = common::user(pool, "pw").await;
     let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id=$1")
         .bind(u.id)
@@ -2167,7 +2164,7 @@ async fn password_account(pool: &PgPool) -> (Uuid, String, String) {
         .await
         .unwrap();
     let h = Argon2::default()
-        .hash_password(b"correct-horse", &SaltString::generate(&mut OsRng))
+        .hash_password(b"correct-horse")
         .unwrap()
         .to_string();
     sqlx::query("INSERT INTO auth_identities (user_id, provider, provider_uid, email, password_hash) VALUES ($1,'email',$2,$2,$3)")

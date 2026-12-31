@@ -10,12 +10,9 @@ const PW: &str = "correct-horse-battery";
 async fn with_password(pool: &PgPool, name: &str) -> TestUser {
     let u = user(pool, name).await;
     let h = {
-        use argon2::{
-            password_hash::{rand_core::OsRng, SaltString},
-            Argon2, PasswordHasher,
-        };
+        use argon2::{Argon2, PasswordHasher};
         Argon2::default()
-            .hash_password(PW.as_bytes(), &SaltString::generate(&mut OsRng))
+            .hash_password(PW.as_bytes())
             .unwrap()
             .to_string()
     };

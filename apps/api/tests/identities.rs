@@ -1119,12 +1119,9 @@ async fn absorb_retires_unused_uploads(pool: PgPool) {
 }
 
 async fn password_identity(pool: &PgPool, id: Uuid, pw: &str) {
-    use argon2::{
-        password_hash::{rand_core::OsRng, SaltString},
-        Argon2, PasswordHasher,
-    };
+    use argon2::{Argon2, PasswordHasher};
     let h = Argon2::default()
-        .hash_password(pw.as_bytes(), &SaltString::generate(&mut OsRng))
+        .hash_password(pw.as_bytes())
         .unwrap()
         .to_string();
     sqlx::query("INSERT INTO auth_identities (user_id, provider, provider_uid, password_hash) SELECT id, 'email', email, $2 FROM users WHERE id=$1")

@@ -1,13 +1,13 @@
 //! 帳號安全：營運人員 TOTP（軟性：啟用後才強制）、登入裝置管理、登入後改密碼、安全事件稽核。
 mod common;
 use common::{call, ck};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 fn hotp(secret: &[u8], step: i64) -> String {
-    let mut m = <Hmac<sha1::Sha1> as Mac>::new_from_slice(secret).unwrap();
+    let mut m = <Hmac<sha1::Sha1>>::new_from_slice(secret).unwrap();
     m.update(&(step as u64).to_be_bytes());
     let h = m.finalize().into_bytes();
     let o = (h[19] & 0x0f) as usize;
@@ -298,12 +298,9 @@ async fn change_password_requires_current_and_revokes_others(pool: PgPool) {
     assert_eq!(r.2["code"], "PASSWORD_NOT_SET");
 
     let h = {
-        use argon2::{
-            password_hash::{rand_core::OsRng, SaltString},
-            Argon2, PasswordHasher,
-        };
+        use argon2::{Argon2, PasswordHasher};
         Argon2::default()
-            .hash_password(b"old-password-1", &SaltString::generate(&mut OsRng))
+            .hash_password(b"old-password-1")
             .unwrap()
             .to_string()
     };

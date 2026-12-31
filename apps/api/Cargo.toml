@@ -11,27 +11,27 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_urlencoded = "0.7"
 uuid = { version = "1", features = ["serde", "v4"] }
-sha2 = "0.10"
-sha1 = "0.10"
+sha2 = "0.11"
+sha1 = "0.11"
 chrono = { version = "0.4", features = ["serde"] }
 tower-http = { version = "0.6", features = ["cors", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 rand = "0.8"
 base64 = "0.22"
-hmac = "0.12"
+hmac = "0.13"
 hex = "0.4"
 subtle = "2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
-argon2 = "0.5"
+argon2 = "0.6"
 jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
-chacha20poly1305 = "0.10"
+chacha20poly1305 = "0.11"
 p256 = { version = "0.14", features = ["ecdh", "ecdsa"] }
-hkdf = "0.12"
-aes-gcm = "0.10"
+hkdf = "0.13"
+aes-gcm = "0.11"
 # 低規主機：glibc malloc 在 JSON 序列化的大量小配置上占 API 約 15% CPU，且長時間運行碎片化較重
 mimalloc = { version = "0.1", default-features = false }
 zhconv = { version = "0.4.2", default-features = false, features = ["mediawiki-hans", "mediawiki-cn"] } # 不開 compress：其 ruzstd 0.8 有 RUSTSEC-2026-0344
