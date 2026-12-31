@@ -15,6 +15,9 @@ export function problemDetail(e: Problem): string {
   return te(key) ? t(key, e) : t('errors.generic')
 }
 
+// 結果不明（斷線、5xx）要沿用同一把 Idempotency-Key；401 / 408 / 429 證明不了上一次沒成功（沿用也無副作用），一併沿用
+export const maybeApplied = (e: { code?: string, status?: number }) => e.code === 'NETWORK' || [0, 401, 408, 429].includes(e.status!) || (e.status ?? 0) >= 500
+
 // 訪客端錯誤碼 → 使用者文案（純函式，可單元測試）
 export function reportErrMsg(e: { code?: string, status?: number, detail?: string, data?: any }): { msg: string, resetCaptcha: boolean } {
   if (e.code === 'RATE_LIMITED' || e.status === 429) return { msg: t('errors.reportRate'), resetCaptcha: false }

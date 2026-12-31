@@ -2,12 +2,18 @@
 import '~/assets/guest.css'
 // 訪客端 bottom sheet 的 modal 外殼：原生 <dialog>.showModal()（焦點鎖定、Esc、inert 背景由瀏覽器處理）。
 // 由父層 v-if 掛載即開啟；dirty 時 Esc / 點背景要二次確認，避免丟掉已輸入內容。
-const props = defineProps<{ labelledby: string, dirty?: boolean }>()
+const props = defineProps<{ labelledby: string, dirty?: boolean, busy?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const el = ref<HTMLDialogElement>()
 let opener: HTMLElement | null = null
 const leave = () => !props.dirty || confirm(t('guest.discardConfirm'))
+const tryClose = () => { if (!props.busy && leave()) emit('close') }
+// 連按 Esc 時瀏覽器不理 preventDefault 直接關閉：送出中要開回來
+function onClose() {
+  if (props.busy) el.value?.showModal()
+  else emit('close')
+}
 onBeforeMount(() => { opener = document.activeElement as HTMLElement | null })
 onMounted(() => {
   el.value!.showModal()
@@ -21,7 +27,7 @@ onBeforeUnmount(() => { el.value?.close(); if (opener?.isConnected) opener.focus
 
 <template>
   <dialog ref="el" class="g-dialog" :aria-labelledby="labelledby"
-    @cancel.prevent="leave() && emit('close')" @close="emit('close')" @click.self="leave() && emit('close')">
+    @cancel.prevent="tryClose" @close="onClose" @click.self="tryClose">
     <slot />
   </dialog>
 </template>

@@ -106,7 +106,7 @@ const toggle = (list: string[], v: string) => { const i = list.indexOf(v); i < 0
       <button v-if="pNext" class="c-btn block" :disabled="pLoading" @click="loadProducts(true)">{{ $t('admin.catalog.loadMore') }}</button>
     </template>
 
-    <CreatorSheet :open="open" :title="$t(`admin.catalog.${tab === 'brands' ? 'brandForm' : 'productForm'}`)" @close="open = false">
+    <CreatorSheet :open="open" :title="$t(`admin.catalog.${tab === 'brands' ? 'brandForm' : 'productForm'}`)" :busy="busy" @close="open = false">
       <form @submit.prevent="save">
         <template v-if="tab === 'brands'">
           <CreatorImageUploader v-model="imageKey" purpose="catalog" :current-url="editing?.logo_url" @busy="upBusy = $event" />
@@ -140,7 +140,7 @@ const toggle = (list: string[], v: string) => { const i = list.indexOf(v); i < 0
         <label class="c-row"><input v-model="f.active" type="checkbox">{{ $t('admin.catalog.active') }}</label>
         <p v-if="ferr" class="c-err" role="alert">{{ ferr }}</p>
         <div class="c-row c-mt">
-          <button type="button" class="c-btn c-grow" @click="open = false">{{ $t('admin.catalog.cancel') }}</button>
+          <button type="button" class="c-btn c-grow" :disabled="busy" @click="open = false">{{ $t('admin.catalog.cancel') }}</button>
           <button class="c-btn primary c-grow" :disabled="busy || upBusy">{{ busy ? $t('admin.catalog.saving') : $t('admin.catalog.save') }}</button>
         </div>
       </form>

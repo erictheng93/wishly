@@ -2,6 +2,7 @@
 // 登記實收對話框（據點實收頁與據點編輯頁共用）：送出請求、錯誤、Idempotency-Key、超收確認、作廢都在這裡；
 // 成功後 emit saved，由頁面自己關閉並重新載入。item 為 null 時關閉
 // item：{ id, title, funding_mode, qty_needed, total, entries? }，兩頁各自把後端資料整理成這個形狀
+import { maybeApplied } from '~/utils/errors'
 const props = defineProps<{
   org: string
   item: any | null
@@ -30,7 +31,7 @@ async function save() {
   try {
     await api(`/orgs/${props.org}/receipts`, { method: 'POST', headers: { 'Idempotency-Key': key.value }, noRedirect: true, body: { item_id: props.item.id, qty: Number(f.qty), note: f.note || undefined, claim_id: f.claimId.trim() || undefined } })
     emit('saved')
-  } catch (e: any) { err.value = errMsg(e); if (e.code !== 'NETWORK') key.value = crypto.randomUUID() } finally { busy.value = false }
+  } catch (e: any) { err.value = errMsg(e); if (!maybeApplied(e)) key.value = crypto.randomUUID() } finally { busy.value = false }
 }
 const voiding = ref<any>(null), voidReason = ref(''), voidBusy = ref(false), voidErr = ref('')
 function openVoid(e: any) { voiding.value = e; voidReason.value = ''; voidErr.value = '' }
@@ -44,7 +45,7 @@ async function doVoid() {
 </script>
 
 <template>
-  <CreatorSheet :open="!!item" :title="$t('org.relief.receiptTitle')" @close="emit('close')">
+  <CreatorSheet :open="!!item" :title="$t('org.relief.receiptTitle')" :busy="busy" @close="emit('close')">
     <form v-if="item" @submit.prevent="submit">
       <p class="rc-head"><strong>{{ item.title }}</strong><span class="c-mute">　{{ $t('org.relief.receiptTotal', { n: item.total ?? 0 }) }}</span></p>
       <ul class="c-mute rc-hist">

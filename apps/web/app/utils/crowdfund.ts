@@ -39,6 +39,18 @@ export function mergeItemEvent(i: any, d: any) {
   return m
 }
 
+// 公開路徑走 CDN（s-maxage=10 + stale-while-revalidate=60），這段期間邊緣舊副本可能蓋掉剛收到的數字
+export const LIVE_TTL = 70_000
+export type LiveSeen = Map<string, { d: any, at: number }>
+export function noteLive(seen: LiveSeen, id: string, d: any, now = Date.now()) {
+  seen.set(id, { d: { ...seen.get(id)?.d, ...d }, at: now })
+}
+/** 把未過期的即時資料疊回重抓的品項；已刪除的不讓舊副本帶回來 */
+export function overlayLive(items: any[], seen: LiveSeen, now = Date.now()) {
+  for (const [id, r] of seen) if (now - r.at >= LIVE_TTL) seen.delete(id)
+  return items.flatMap((i) => { const r = seen.get(i.id); return !r ? [i] : r.d.deleted ? [] : [mergeItemEvent(i, r.d)] })
+}
+
 /** 贊助失敗 → 文案；points 表示要把輸入框改成這個值 */
 export function contributionErr(code: string, body: any = {}, fallback = T('guest.contribErr.fallback')): { msg: string, points?: number, wallet?: boolean } {
   switch (code) {

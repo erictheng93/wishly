@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import '~/assets/creator-pages.css'
+import { maybeApplied } from '~/utils/errors'
 definePageMeta({ middleware: 'auth' })
 const { t } = useI18n()
 useHead({ title: () => t('me.wallet.title') })
@@ -42,9 +43,10 @@ async function setVis(row: any, ev: Event) {
 const wd = ref<any>(null), wdBusy = ref(false), wdErr = ref('')
 async function withdraw() {
   wdBusy.value = true; wdErr.value = ''
+  const { id, points } = wd.value.contribution
   try {
-    await api(`/contributions/${wd.value.contribution.id}`, { method: 'DELETE' })
-    msg.value = t('me.wallet.withdrawn', { pts: fmtPts(wd.value.contribution.points) }); wd.value = null; await load()
+    await api(`/contributions/${id}`, { method: 'DELETE' })
+    msg.value = t('me.wallet.withdrawn', { pts: fmtPts(points) }); wd.value = null; await load()
   } catch (e: any) {
     wdErr.value = e.code === 'CONTRIBUTION_LOCKED' ? t('me.wallet.locked') : errMsg(e)
     if (e.code === 'CONTRIBUTION_LOCKED') await load()
@@ -64,12 +66,13 @@ async function openRe(row: any) {
 }
 async function reallocate() {
   reBusy.value = true; reErr.value = ''
+  const id = re.value.contribution.id, target_item_id = reTarget.value
   try {
-    await api(`/contributions/${re.value.contribution.id}/reallocate`, { method: 'POST', headers: { 'Idempotency-Key': reKey.value }, body: { target_item_id: reTarget.value } })
+    await api(`/contributions/${id}/reallocate`, { method: 'POST', headers: { 'Idempotency-Key': reKey.value }, body: { target_item_id } })
     msg.value = t('me.wallet.reallocated'); re.value = null; await load()
   } catch (e: any) {
     reErr.value = e.code === 'REALLOCATION_NOT_ALLOWED' ? t('me.wallet.reallocNotAllowed') : errMsg(e)
-    if (e.code !== 'NETWORK') reKey.value = crypto.randomUUID()
+    if (!maybeApplied(e)) reKey.value = crypto.randomUUID()
   } finally { reBusy.value = false }
 }
 </script>

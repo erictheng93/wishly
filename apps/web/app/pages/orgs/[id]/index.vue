@@ -39,7 +39,11 @@ async function saveProfile() {
   err.value = profileMsg.value = ''; busy.value = true
   try {
     const body = Object.fromEntries(PROFILE.map(f => [f, profile[f]?.trim() ?? '']).filter(([f, v]) => v && v !== (org.value[f!] ?? '')))
-    if (Object.keys(body).length) { org.value = await api(`/orgs/${id}`, { method: 'PATCH', body }); fillProfile() }
+    if (Object.keys(body).length) {
+      const sent = { ...profile }
+      org.value = await api(`/orgs/${id}`, { method: 'PATCH', body })
+      PROFILE.forEach((f) => { if (profile[f] === sent[f]) profile[f] = org.value?.[f] ?? '' }) // 等待中新打的字不蓋掉
+    }
     profileMsg.value = t('org.console.profileSaved')
   } catch (e) { err.value = errMsg(e) } finally { busy.value = false }
 }

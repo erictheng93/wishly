@@ -281,6 +281,7 @@
       "freezeNote": "A frozen user can no longer contribute; existing contributions are unaffected.",
       "grantDone": "Granted {points} pts; {name} now has {balance} pts",
       "deductDone": "Deducted {points} pts; {name} now has {balance} pts",
+      "checkFirst": "The previous grant may already have gone through. Search again to check the balance before you resubmit.",
       "insufficient": "Balance would go negative (current balance {balance} pts)",
       "frozenDone": "{name}'s wallet has been frozen",
       "unfrozenDone": "{name}'s wallet has been unfrozen"

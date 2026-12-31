@@ -132,3 +132,14 @@ it('PushToggle renders nothing when unavailable and a switch when ready', async 
   expect(m.el.textContent).toContain('加入主畫面')
   m.unmount()
 })
+
+it('PushToggle 拒絕權限後勾選框彈回關閉', async () => {
+  env(); permission = 'denied'
+  vi.stubGlobal('usePush', usePush)
+  const m = mount(PushToggle); await flush(); await flush(); await nextTick()
+  const box = m.el.querySelector<HTMLInputElement>('input[type=checkbox]')!
+  box.checked = true; box.dispatchEvent(new Event('change'))
+  await flush(); await flush()
+  expect(box.checked).toBe(false)
+  m.unmount()
+})

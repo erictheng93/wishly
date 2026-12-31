@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import '~/assets/guest.css'
+import { maybeApplied } from '~/utils/errors'
 // 「心願眾籌」bottom sheet（契約 POST /items/{id}/contributions）。需要登入；Idempotency-Key 於開啟時產生，
-// 確定性失敗後換新 key（body 可能已改），網路失敗才沿用同一把重試。
+// 確定性失敗後換新 key（body 可能已改），結果不明（網路、5xx）沿用同一把重試。
 const props = defineProps<{ item: any, online: boolean, slug: string, loggedInName?: string, via?: string, claimersVisible?: boolean, surpriseLocked?: boolean }>()
 const emit = defineEmits<{ close: [], done: [r: any], stale: [] }>()
 const { api } = useApi()
@@ -44,13 +45,13 @@ async function submit() {
       if (e.body?.balance != null) balance.value = e.body.balance
       if (['ITEM_FUNDED', 'FUNDING_EXPIRED', 'CROWDFUND_TARGET_EXCEEDED'].includes(e.code)) emit('stale')
     }
-    if (e.code !== 'NETWORK') key.value = crypto.randomUUID()
+    if (!maybeApplied(e)) key.value = crypto.randomUUID()
   } finally { busy.value = false }
 }
 </script>
 
 <template>
-  <GuestDialog labelledby="fund-title" :dirty="dirty" @close="emit('close')">
+  <GuestDialog labelledby="fund-title" :dirty="dirty" :busy="busy" @close="emit('close')">
     <form class="g-sheet" @submit.prevent="submit">
       <div class="g-item">
         <img v-if="item.image_url" class="g-thumb" :src="item.image_url" alt="">
@@ -77,7 +78,7 @@ async function submit() {
         <NuxtLink v-if="needLogin" :to="{ path: '/login', query: { redirect: localizedPath(`/s/${slug}`, $i18n.locale) } }">{{ $t('guest.fund.relogin') }}</NuxtLink>
       </div>
       <button class="g-btn" :disabled="busy || !online">{{ !online ? $t('guest.fund.offline') : busy ? $t('guest.sending') : $t('guest.fund.confirm', { pts: valid ? $t('guest.pts', { n: fmtPts(points as number) }) : '' }) }}</button>
-      <button type="button" class="g-link" @click="emit('close')">{{ $t('guest.cancel') }}</button>
+      <button type="button" class="g-link" :disabled="busy" @click="emit('close')">{{ $t('guest.cancel') }}</button>
     </form>
   </GuestDialog>
 </template>

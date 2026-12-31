@@ -281,6 +281,7 @@
       "freezeNote": "凍結後該使用者無法再贊助；既有贊助不受影響。",
       "grantDone": "已發放 {points} 點，{name} 目前餘額 {balance} 點",
       "deductDone": "已扣除 {points} 點，{name} 目前餘額 {balance} 點",
+      "checkFirst": "上一筆發點可能已經成功。請先重新搜尋核對餘額，確認後再送出。",
       "insufficient": "扣點後會變成負數（目前餘額 {balance} 點）",
       "frozenDone": "{name} 的錢包已凍結",
       "unfrozenDone": "{name} 的錢包已解凍"

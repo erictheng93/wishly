@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // 交易明細：由原 /admin/topups 搬入。篩選初值取自網址（?status=&method=&user_id=），網址變動時同步。
 // 拒付爭議：paid →（標記爭議）disputed →（勝訴）paid |（敗訴，扣回）charged_back。
-// POST /admin/topups/{id}/dispute 需 Idempotency-Key：開啟確認時產生，失敗重試沿用（網路中斷）或換新（後端已回應）。
+// POST /admin/topups/{id}/dispute 需 Idempotency-Key：開啟確認時產生，結果不明（網路、5xx）重試沿用，4xx 換新。
+import { maybeApplied } from '~/utils/errors'
 import { disputeActions, disputeBody, disputeOutcome, listRows, type DisputeAction } from '~/utils/walletOps'
 const STATUSES = ['pending', 'paid', 'disputed', 'charged_back', 'failed', 'expired', 'refunded']
 const METHODS = ['card', 'line_pay', 'apple_pay', 'cvs_code', 'cvs_barcode', 'atm']
@@ -65,7 +66,7 @@ async function submit() {
     act.value = null
   } catch (e: any) {
     if (e.code === 'INVALID_STATE_TRANSITION') { act.value = null; await load(); err.value = t('admin.topups.stale') } // 狀態已變：關閉對話框、重讀列表並說明
-    else { aerr.value = errMsg(e); if (e.code !== 'NETWORK') key.value = crypto.randomUUID() }
+    else { aerr.value = errMsg(e); if (!maybeApplied(e)) key.value = crypto.randomUUID() }
   } finally { busy.value = false }
 }
 </script>

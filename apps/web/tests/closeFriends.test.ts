@@ -45,3 +45,27 @@ it('failure only reverts its own id, keeping other toggles', async () => {
   fail(new Error('x')); await p1
   expect([...c.ids.value]).toEqual(['b'])
 })
+
+it('load 飛行中的切換不被舊回應蓋掉，其他 id 照回應', async () => {
+  const c = useCloseFriends()
+  let reply!: (v: any) => void
+  api.mockImplementationOnce(() => new Promise((r) => { reply = r }))
+  api.mockResolvedValue(undefined)
+  const loading = c.load()
+  await c.toggle('new', true)
+  reply({ users: [{ id: 'old' }] }); await loading
+  expect([...c.ids.value].sort()).toEqual(['new', 'old'])
+})
+
+it('load 開始前仍在送的切換也保留', async () => {
+  const c = useCloseFriends()
+  c.ids.value = new Set(['x'])
+  let done!: () => void
+  api.mockImplementationOnce(() => new Promise<void>((r) => { done = r }))
+  const p = c.toggle('x', false)
+  await Promise.resolve() // 讓 DELETE 先送出
+  api.mockResolvedValueOnce({ users: [{ id: 'x' }] })
+  await c.load()
+  expect(c.ids.value.has('x')).toBe(false)
+  done(); await p
+})

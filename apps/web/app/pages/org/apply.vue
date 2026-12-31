@@ -35,8 +35,9 @@ const stepOk = computed(() => (STEPS[step.value - 1] ?? []).every(f => !REQUIRED
 // first＝初次載入才決定從第幾步繼續；之後重載（上傳、送出）不動目前步驟
 async function reload(first = false) {
   const o = await api(`/orgs/${org.value.id}`)
+  // 有還沒存成功的修改就不蓋掉（下次 blur 會再送）
+  for (const f of FIELDS) if (first || (form[f] ?? '').trim() === (org.value[f] ?? '')) form[f] = o[f] ?? ''
   org.value = o
-  for (const f of FIELDS) form[f] = o[f] ?? ''
   await loadPermits()
   if (first) step.value = o.verification_status === 'needs_changes' ? 1 : stepOf(o, permits.value, charityOn.value)
 }
@@ -63,7 +64,8 @@ onMounted(() => run(init).finally(() => { loading.value = false }))
 async function save(f: string) {
   if (!org.value || !can(f)) return
   if ((form[f] ?? '').trim() === (org.value[f] ?? '')) return // 沒改就不送（Tab 走過欄位不該打 API，也不該送空字串）
-  await run(async () => { await api(`/orgs/${org.value.id}`, { method: 'PATCH', body: { [f]: form[f] } }); org.value[f] = (form[f] ?? '').trim() })
+  const sent = form[f] ?? '' // 等待中新打的字不可記成已儲存
+  await run(async () => { await api(`/orgs/${org.value.id}`, { method: 'PATCH', body: { [f]: sent } }); org.value[f] = sent.trim() })
 }
 // Logo（選填）：沿用圖片上傳元件取得 key 後 PATCH；尚無草稿時先暫存，建立草稿後再掛上
 const logoKey = ref<string | null>(null), logoReset = ref(0)

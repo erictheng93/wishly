@@ -133,9 +133,10 @@ async function saveMeta() {
   // 封面互斥；沒動就不送
   if (coverKey.value) Object.assign(body, { cover_image_key: coverKey.value, cover_preset: null })
   else if (coverPreset.value !== (w.value?.cover_preset ?? null)) Object.assign(body, { cover_preset: coverPreset.value, cover_image_key: null })
+  const sent = snapNow() // 等待中新輸入的內容仍算未儲存
   if (!await patchList(body)) return
   coverKey.value = null
-  snap.value = snapNow()
+  snap.value = sent
 }
 // 封面上傳完成或點選預設圖就直接儲存；失敗時留著，按「儲存設定」會再送一次
 watch([coverPreset, coverKey], async () => {

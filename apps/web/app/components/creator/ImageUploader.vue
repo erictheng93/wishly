@@ -44,6 +44,8 @@ async function upload(f: File) {
     state.value = 'fail'; msg.value = e instanceof CreatorApiError ? errMsg(e) : e.message || t('creator.image.uploadFail')
   } finally { emit('busy', false) }
 }
+// 上傳中表單被關閉：卸載後的 emit 會被 Vue 忽略，要趁現在解除父層的停用狀態
+onBeforeUnmount(() => { if (state.value === 'uploading') emit('busy', false) })
 function pick(ev: Event) {
   const f = (ev.target as HTMLInputElement).files?.[0]
   if (f) upload(f)
