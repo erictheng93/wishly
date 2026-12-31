@@ -5,6 +5,7 @@ use axum::{
     routing::{get, post},
     Form, Json, Router,
 };
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -682,6 +683,50 @@ async fn google_rejects_bad_id_tokens(pool: PgPool) {
     assert_eq!(st, 302);
     assert!(failed(&h));
     common::assert_all_reconciled(&pool).await;
+}
+
+/// 簽章有效但 iss / aud / sub 型別錯誤，或帶未知 critical 擴充的 id_token 都要拒絕，不可因解析失敗而略過比對。
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn google_rejects_mistyped_claims_and_unknown_crit(pool: PgPool) {
+    let _guard = GOOGLE_TEST_LOCK.lock().await;
+    init_mock();
+    let app = app(AppState { pool: pool.clone() });
+    let sign = |header: serde_json::Value, patch: serde_json::Value| {
+        let mut claims = json!({ "iss": "https://accounts.google.com", "aud": "gid", "sub": "typed", "exp": chrono::Utc::now().timestamp() + 3600 });
+        claims
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let msg = [header, claims]
+            .map(|v| B64.encode(v.to_string()))
+            .join(".");
+        let key = EncodingKey::from_rsa_pem(RSA_PEM.as_bytes()).unwrap();
+        let sig = jsonwebtoken::crypto::sign(msg.as_bytes(), &key, Algorithm::RS256).unwrap();
+        format!("{msg}.{sig}")
+    };
+    let rs256 = || json!({ "alg": "RS256", "kid": "k1" });
+    let mut accepted = vec![];
+    for (name, t) in [
+        ("numeric aud", sign(rs256(), json!({ "aud": 1234 }))),
+        ("numeric iss", sign(rs256(), json!({ "iss": 1234 }))),
+        ("numeric sub", sign(rs256(), json!({ "sub": 1234 }))),
+        (
+            "unknown crit",
+            sign(
+                json!({ "alg": "RS256", "kid": "k1", "crit": ["x-unknown"], "x-unknown": "1" }),
+                json!({}),
+            ),
+        ),
+    ] {
+        if !failed(&google_login(&app, &t).await.1) {
+            accepted.push(name);
+        }
+    }
+    assert!(accepted.is_empty(), "不該接受：{accepted:?}");
+    // 對照組：同一個簽章方式、內容正確就能登入
+    assert!(!failed(
+        &google_login(&app, &sign(rs256(), json!({}))).await.1
+    ));
 }
 
 #[sqlx::test(migrations = "../../db/migrations")]
