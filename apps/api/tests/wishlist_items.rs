@@ -290,3 +290,43 @@ async fn owner_only_and_item_rules(pool: PgPool) {
     );
     assert_all_reconciled(&pool).await;
 }
+
+#[sqlx::test(migrations = "../../db/migrations")]
+async fn reorder_keeps_item_versions(pool: PgPool) {
+    let app = test_app(&pool);
+    let TestUser { id, token } = user(&pool, "t").await;
+    let wl = wishlist(&pool, id, ListOpts::default()).await.id;
+    // c 排序前後位置不變，涵蓋「整列沒變」
+    let a = item(&pool, wl, "a", 1).await;
+    let b = item(&pool, wl, "b", 1).await;
+    let c = item(&pool, wl, "c", 1).await;
+    let url = format!("/wishlists/{wl}");
+    let reorder = |ids: [Uuid; 3]| Some(json!({ "item_ids": ids }));
+    let ru = format!("{url}/items/reorder");
+    let (st, ..) = call_app(&app, "POST", &ru, &ck(&token), reorder([a, b, c])).await;
+    assert_eq!(st, 204);
+    let (_, _, before) = call_app(&app, "GET", &url, &ck(&token), None).await;
+
+    let (st, ..) = call_app(&app, "POST", &ru, &ck(&token), reorder([b, a, c])).await;
+    assert_eq!(st, 204);
+    let (_, _, after) = call_app(&app, "GET", &url, &ck(&token), None).await;
+    for (pos, old) in [1, 0, 2].into_iter().enumerate() {
+        assert_eq!(after["items"][pos]["id"], before["items"][old]["id"]);
+        assert_eq!(
+            after["items"][pos]["updated_at"],
+            before["items"][old]["updated_at"]
+        );
+    }
+
+    let iu = format!("/items/{a}");
+    let version = before["items"][0]["updated_at"].clone();
+    let patch = |title: &str| Some(json!({ "title": title, "expected_updated_at": version }));
+    let (st, _, r) = call_app(&app, "PATCH", &iu, &ck(&token), patch("新名稱")).await;
+    assert_eq!(st, 200, "{r}");
+    // 真正的內容修改仍使舊版本失效
+    let (st, _, e) = call_app(&app, "PATCH", &iu, &ck(&token), patch("又一個")).await;
+    assert_eq!(
+        (st, e["code"].as_str()),
+        (StatusCode::CONFLICT, Some("STALE_VERSION"))
+    );
+}
