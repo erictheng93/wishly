@@ -85,115 +85,6 @@ pub(crate) async fn hash_blocking(p: String) -> Result<String, AppError> {
     argon_run(move || hash_pw(&p)).await?
 }
 
-#[cfg(test)]
-mod argon_tests {
-    use super::{argon_run, AppError, ARGON_SEM};
-    use std::time::Duration;
-
-    // 兩個測試都會佔用全域 ARGON_SEM，同一個測試程序內要排隊
-    static SEM_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-    /// 等 Argon2 名額時不得佔住資料庫連線或開著交易：連線池只有 10 條，登入尖峰不能拖垮其他 API。
-    #[sqlx::test(migrations = "../../db/migrations")]
-    async fn login_holds_no_db_connection_while_waiting_for_argon(pool: sqlx::PgPool) {
-        use tower::ServiceExt;
-        let _serial = SEM_TESTS.lock().await;
-        let held = ARGON_SEM
-            .acquire_many(ARGON_SEM.available_permits() as u32)
-            .await
-            .unwrap();
-        let app = crate::app(crate::AppState { pool: pool.clone() });
-        let req = axum::http::Request::post("/api/v1/auth/login")
-            .header("content-type", "application/json")
-            .body(axum::body::Body::from(
-                r#"{"email":"slow@example.com","password":"bad-password"}"#,
-            ))
-            .unwrap();
-        let login = tokio::spawn(app.oneshot(req));
-        let mut reserved = false;
-        for _ in 0..100 {
-            reserved = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM login_failures WHERE pending_until IS NOT NULL)",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            if reserved {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(reserved, "登入應先提交預約再等待 Argon2");
-        // commit 後資料列已可見，但後端要送出 ReadyForQuery 才清 xact_start，短暫輪詢避開這個空檔；
-        // 真的在等 Argon2 時持有交易會一直是 1（名額仍被 held 佔住）。
-        let mut open_tx = -1i64;
-        for _ in 0..50 {
-            open_tx = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND xact_start IS NOT NULL",
-            )
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            if open_tx == 0 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert_eq!(open_tx, 0, "等 Argon2 期間不得開著交易");
-        drop(held);
-        let res = login.await.unwrap().unwrap();
-        assert_eq!(res.status(), axum::http::StatusCode::UNAUTHORIZED);
-        let settled: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM login_failures WHERE pending_until IS NULL")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(settled, 1, "密碼錯誤定案為一筆失敗");
-    }
-
-    #[tokio::test]
-    async fn cancellation_keeps_argon_permit_until_blocking_job_finishes() {
-        let _serial = SEM_TESTS.lock().await;
-        assert_eq!(argon_run(|| 7).await.unwrap(), 7);
-        assert!(matches!(
-            argon_run(|| panic!("blocking job panicked")).await,
-            Err(AppError::Problem {
-                status: 500,
-                code: "INTERNAL_ERROR",
-                ..
-            })
-        ));
-
-        let held = ARGON_SEM
-            .acquire_many((ARGON_SEM.available_permits() - 1) as u32)
-            .await
-            .unwrap();
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let request = tokio::spawn(argon_run(move || {
-            started_tx.send(()).unwrap();
-            release_rx.recv().unwrap();
-        }));
-        tokio::time::timeout(Duration::from_secs(5), started_rx)
-            .await
-            .unwrap()
-            .unwrap();
-        request.abort();
-        assert!(request.await.unwrap_err().is_cancelled());
-        let still_held = ARGON_SEM.try_acquire().is_err();
-        release_tx.send(()).unwrap();
-        let released = tokio::time::timeout(Duration::from_secs(5), ARGON_SEM.acquire())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(
-            still_held,
-            "cancelled request released a running job's permit"
-        );
-        drop((held, released));
-    }
-}
-
 #[derive(Deserialize)]
 struct RegisterReq {
     email: String,
@@ -747,4 +638,113 @@ pub async fn google_identity(
         name,
         picture: cl["picture"].as_str().map(String::from),
     }))
+}
+
+#[cfg(test)]
+mod argon_tests {
+    use super::{argon_run, AppError, ARGON_SEM};
+    use std::time::Duration;
+
+    // 兩個測試都會佔用全域 ARGON_SEM，同一個測試程序內要排隊
+    static SEM_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// 等 Argon2 名額時不得佔住資料庫連線或開著交易：連線池只有 10 條，登入尖峰不能拖垮其他 API。
+    #[sqlx::test(migrations = "../../db/migrations")]
+    async fn login_holds_no_db_connection_while_waiting_for_argon(pool: sqlx::PgPool) {
+        use tower::ServiceExt;
+        let _serial = SEM_TESTS.lock().await;
+        let held = ARGON_SEM
+            .acquire_many(ARGON_SEM.available_permits() as u32)
+            .await
+            .unwrap();
+        let app = crate::app(crate::AppState { pool: pool.clone() });
+        let req = axum::http::Request::post("/api/v1/auth/login")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                r#"{"email":"slow@example.com","password":"bad-password"}"#,
+            ))
+            .unwrap();
+        let login = tokio::spawn(app.oneshot(req));
+        let mut reserved = false;
+        for _ in 0..100 {
+            reserved = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM login_failures WHERE pending_until IS NOT NULL)",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if reserved {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(reserved, "登入應先提交預約再等待 Argon2");
+        // commit 後資料列已可見，但後端要送出 ReadyForQuery 才清 xact_start，短暫輪詢避開這個空檔；
+        // 真的在等 Argon2 時持有交易會一直是 1（名額仍被 held 佔住）。
+        let mut open_tx = -1i64;
+        for _ in 0..50 {
+            open_tx = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND xact_start IS NOT NULL",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if open_tx == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(open_tx, 0, "等 Argon2 期間不得開著交易");
+        drop(held);
+        let res = login.await.unwrap().unwrap();
+        assert_eq!(res.status(), axum::http::StatusCode::UNAUTHORIZED);
+        let settled: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM login_failures WHERE pending_until IS NULL")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(settled, 1, "密碼錯誤定案為一筆失敗");
+    }
+
+    #[tokio::test]
+    async fn cancellation_keeps_argon_permit_until_blocking_job_finishes() {
+        let _serial = SEM_TESTS.lock().await;
+        assert_eq!(argon_run(|| 7).await.unwrap(), 7);
+        assert!(matches!(
+            argon_run(|| panic!("blocking job panicked")).await,
+            Err(AppError::Problem {
+                status: 500,
+                code: "INTERNAL_ERROR",
+                ..
+            })
+        ));
+
+        let held = ARGON_SEM
+            .acquire_many((ARGON_SEM.available_permits() - 1) as u32)
+            .await
+            .unwrap();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let request = tokio::spawn(argon_run(move || {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        }));
+        tokio::time::timeout(Duration::from_secs(5), started_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        let still_held = ARGON_SEM.try_acquire().is_err();
+        release_tx.send(()).unwrap();
+        let released = tokio::time::timeout(Duration::from_secs(5), ARGON_SEM.acquire())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            still_held,
+            "cancelled request released a running job's permit"
+        );
+        drop((held, released));
+    }
 }
