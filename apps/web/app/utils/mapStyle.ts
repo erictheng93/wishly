@@ -33,6 +33,7 @@ export async function mapStyle(tiles: MapTiles, locale: string): Promise<StyleSp
     glyphs: `${MAPS_BASE}/fonts/{fontstack}/{range}.pbf`,
     sprite: `${MAPS_BASE}/sprites/v4/white`,
     sources: { protomaps: { type: 'vector', url: `pmtiles://${MAPS_BASE}/${PMTILES_FILE}`, attribution: `© ${link('https://www.openstreetmap.org/copyright', 'OpenStreetMap')}、${link('https://protomaps.com', 'Protomaps')}` } },
-    layers: layers('protomaps', { ...namedFlavor('white'), ...INK }, { lang: locale }),
+    // 圖磚只裁到東經 122.2：沒有資料處露出底色，設成海色才不會有白邊（陸地由 earth 圖層自己畫）
+    layers: layers('protomaps', { ...namedFlavor('white'), ...INK, background: INK.water }, { lang: locale }),
   }
 }

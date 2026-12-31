@@ -52,6 +52,10 @@ test('許可選填：無許可組織申請送審 → 後台提示並通過 → �
   await expect(p.getByText('只能建立公益清單')).toHaveCount(1)
   await nextStep(p)
   await expect(p.getByText('請至少上傳 1 份登記證文件', { exact: true })).toBeVisible()
+  // 改副檔名的文字檔被後端退回（pointer /content_type）：留在第 3 步看得到錯誤
+  await p.locator('.ap-s3 input[type=file]').first().setInputFiles({ ...PDF, buffer: Buffer.from('plain text') })
+  await expect(p.locator('.ap > [role=alert]')).toBeInViewport()
+  await expect(p.getByText('步驟 3/4')).toBeVisible()
   await p.locator('.ap-s3 input[type=file]').first().setInputFiles(PDF)
   await expect(p.locator('.ap-s3 li').filter({ hasText: 'application/pdf' })).toBeVisible()
   await shot(p, 'apply-permit-optional.png')

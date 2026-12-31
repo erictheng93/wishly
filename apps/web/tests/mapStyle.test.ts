@@ -21,6 +21,7 @@ describe('mapStyle', () => {
     expect(s.glyphs).toBe(`${MAPS_BASE}/fonts/{fontstack}/{range}.pbf`)
     expect(s.sprite).toBe(`${MAPS_BASE}/sprites/v4/white`)
     expect(JSON.stringify(s.layers)).toContain('name:vi')
+    expect(s.layers[0]).toMatchObject({ type: 'background', paint: { 'background-color': '#cfcfcf' } }) // 裁切範圍外與海同色
     expect(JSON.stringify((await mapStyle('pmtiles', 'zh-Hans')).layers)).toContain('name:zh-Hans')
   })
 })
