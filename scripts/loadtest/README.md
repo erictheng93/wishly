@@ -23,7 +23,7 @@ echo 0 > /sys/fs/cgroup/cpuset/vps/cpuset.cpus; cat /sys/fs/cgroup/cpuset/cpuset
 echo $((1<<30)) > /sys/fs/cgroup/memory/vps/memory.limit_in_bytes
 mkdir -p /tmp/wishly-pgsock && chmod 777 /tmp/wishly-pgsock
 docker run -d --name vpsdb --cgroup-parent=/vps -e POSTGRES_USER=wishly -e POSTGRES_PASSWORD=wishly -e POSTGRES_DB=wishly \
-  -v /tmp/wishly-pgsock:/var/run/postgresql -p 5432:5432 postgis/postgis:16-3.6
+  -v /tmp/wishly-pgsock:/var/run/postgresql -p 5432:5432 postgis/postgis:16-3.7
 
 # 2) API（release；在 cgroup 內啟動，預設經 Unix socket 連 DB、連線池 5；改用 TCP：DATABASE_URL=postgres://…@<容器 IP>:5432/wishly）
 cargo build --release --manifest-path apps/api/Cargo.toml

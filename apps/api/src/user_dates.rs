@@ -54,37 +54,6 @@ pub(crate) fn upcoming(
     (n >= 0).then_some(n)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn d(s: &str) -> NaiveDate {
-        s.parse().unwrap()
-    }
-
-    #[test]
-    fn one_time_far_future_is_kept() {
-        assert_eq!(
-            upcoming(d("2026-11-06"), "12-01", Some(2027), false),
-            Some(390)
-        );
-    }
-
-    #[test]
-    fn one_time_today_and_past() {
-        assert_eq!(
-            upcoming(d("2026-11-06"), "11-06", Some(2026), false),
-            Some(0)
-        );
-        assert_eq!(upcoming(d("2026-11-06"), "11-05", Some(2026), false), None);
-    }
-
-    #[test]
-    fn recurring_rolls_over() {
-        assert_eq!(upcoming(d("2026-11-06"), "01-01", None, true), Some(56));
-    }
-}
-
 fn check(
     title: &str,
     md: &str,
@@ -297,4 +266,35 @@ pub async fn date_tick_at(pool: &PgPool, today: NaiveDate) -> Result<u64, sqlx::
         tx.commit().await?;
     }
     Ok(queued)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(s: &str) -> NaiveDate {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn one_time_far_future_is_kept() {
+        assert_eq!(
+            upcoming(d("2026-11-06"), "12-01", Some(2027), false),
+            Some(390)
+        );
+    }
+
+    #[test]
+    fn one_time_today_and_past() {
+        assert_eq!(
+            upcoming(d("2026-11-06"), "11-06", Some(2026), false),
+            Some(0)
+        );
+        assert_eq!(upcoming(d("2026-11-06"), "11-05", Some(2026), false), None);
+    }
+
+    #[test]
+    fn recurring_rolls_over() {
+        assert_eq!(upcoming(d("2026-11-06"), "01-01", None, true), Some(56));
+    }
 }

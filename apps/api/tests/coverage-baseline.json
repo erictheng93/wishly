@@ -1,19 +1,19 @@
 {
   "scope": "apps/api/src; excludes tests, examples, dependencies",
-  "toolchain": "rustc 1.100.1 / cargo-llvm-cov 0.9.1",
+  "toolchain": "rustc 1.101.0 / cargo-llvm-cov 0.9.4",
   "margin_percentage_points": 0.5,
   "counts": {
     "lines": {
-      "covered": 21071,
-      "total": 22430
+      "covered": 21451,
+      "total": 22808
     },
     "functions": {
-      "covered": 2081,
-      "total": 2276
+      "covered": 2107,
+      "total": 2302
     },
     "regions": {
-      "covered": 23789,
-      "total": 27385
+      "covered": 24111,
+      "total": 27723
     }
   }
 }

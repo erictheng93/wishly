@@ -1469,18 +1469,6 @@ fn orders_summary(statuses: impl Iterator<Item = Option<String>>) -> Value {
     json!({ "funded_count": f, "ordered_count": o, "shipped_count": s, "delivered_count": d })
 }
 
-#[cfg(test)]
-mod taipei_tests {
-    #[test]
-    fn taipei_midnight_is_previous_day_1600_utc() {
-        let d = chrono::NaiveDate::from_ymd_opt(2026, 3, 1).unwrap();
-        assert_eq!(
-            super::taipei_midnight(d).unwrap().to_rfc3339(),
-            "2026-02-28T16:00:00+00:00"
-        );
-    }
-}
-
 /// 台北（固定 UTC+8、無日光節約）當日 00:00 對應的 UTC 時刻；省去一次 SQL 往返
 fn taipei_midnight(d: NaiveDate) -> Option<DateTime<Utc>> {
     d.and_hms_opt(0, 0, 0)
@@ -2558,4 +2546,16 @@ async fn item_reorder(
     .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod taipei_tests {
+    #[test]
+    fn taipei_midnight_is_previous_day_1600_utc() {
+        let d = chrono::NaiveDate::from_ymd_opt(2026, 3, 1).unwrap();
+        assert_eq!(
+            super::taipei_midnight(d).unwrap().to_rfc3339(),
+            "2026-02-28T16:00:00+00:00"
+        );
+    }
 }
