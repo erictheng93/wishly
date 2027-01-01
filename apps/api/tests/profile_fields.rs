@@ -102,12 +102,9 @@ async fn vis_rules(pool: PgPool) {
             StatusCode::UNPROCESSABLE_ENTITY
         );
     }
-    let (s, _) = patch(
-        &pool,
-        &a.token,
-        json!({"birth_year": Utc::now().year() + 1}),
-    )
-    .await;
+    // 伺服器以台北日期判斷年份；用 UTC 年份在跨年前 8 小時會變成合法值
+    let next_year = (Utc::now() + Duration::hours(8)).year() + 1;
+    let (s, _) = patch(&pool, &a.token, json!({"birth_year": next_year})).await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     let (s, v) = patch(
         &pool,

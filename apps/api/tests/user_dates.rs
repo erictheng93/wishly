@@ -1,6 +1,6 @@
 //! 重要日子：CRUD、7 天前站內通知排程、寄前重驗。
 mod common;
-use chrono::NaiveDate;
+use chrono::{Datelike, Duration, NaiveDate, Utc};
 use common::{befriend, call, ck, user};
 use serde_json::json;
 use sqlx::PgPool;
@@ -190,7 +190,10 @@ async fn edit_date_resets_sent(pool: PgPool) {
     let (o, f) = (user(&pool, "O").await, user(&pool, "F").await);
     befriend(&pool, o.id, f.id).await;
     let id = add(&pool, o.id, "05-20", None, true, "friends").await;
-    assert_eq!(tick(&pool, day(5, 15)).await, 1);
+    // PATCH 只清台北今年起的已寄紀錄，排程日期不可寫死年份
+    let year = (Utc::now() + Duration::hours(8)).year();
+    let today = day(5, 15).with_year(year).unwrap();
+    assert_eq!(tick(&pool, today).await, 1);
     let (s, _, _) = call(
         &pool,
         "PATCH",
@@ -207,7 +210,7 @@ async fn edit_date_resets_sent(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(pending, 0);
-    assert_eq!(tick(&pool, day(5, 15)).await, 1);
+    assert_eq!(tick(&pool, today).await, 1);
 }
 
 #[sqlx::test(migrations = "../../db/migrations")]
