@@ -146,7 +146,7 @@ it('收件資訊失敗維持遮罩；切換篩選後忽略舊的明文回應', a
   expect(reveal().disabled).toBe(false)
 })
 
-it('檢舉結案送出中按 Esc：對話框關閉，失敗顯示在頁面，之後可再開', async () => {
+it('檢舉結案送出即關閉對話框，失敗顯示在頁面，之後可再開', async () => {
   let fail!: (e: Error) => void
   api.mockImplementation((url: string, opts: any) => {
     if (opts?.method === 'PATCH') return new Promise((_, rej) => { fail = rej })
@@ -156,8 +156,8 @@ it('檢舉結案送出中按 Esc：對話框關閉，失敗顯示在頁面，之
   const openIt = async () => { [...el.querySelectorAll<HTMLButtonElement>('article button')].find(b => b.textContent?.includes('駁回'))!.click(); await settle() }
   await openIt()
   el.querySelector<HTMLButtonElement>('.confirm .ok')!.click(); await settle()
-  el.querySelector<HTMLButtonElement>('.confirm .esc')!.click(); await settle()
   expect(el.querySelector('.confirm')).toBeNull()
+  expect(el.querySelector('article')).toBeNull()
   fail(new Error('結案失敗')); await settle()
   expect(el.textContent).toContain('結案失敗')
   await openIt()

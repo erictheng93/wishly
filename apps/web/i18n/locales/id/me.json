@@ -275,6 +275,8 @@
       "revoke": "Cabut",
       "gen": "Buat tautan undangan",
       "revokeExisting": "Cabut undangan yang ada",
+      "reqGone": "Permintaan pertemanan ini sudah tidak ada.",
+      "revoked": "Tautan undangan sudah dicabut.",
       "incoming": "Permintaan masuk",
       "accept": "Terima",
       "decline": "Tolak",

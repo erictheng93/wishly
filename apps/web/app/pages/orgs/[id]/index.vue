@@ -31,27 +31,44 @@ const stale = computed(() => staleSites(sites.value, permits.value, usable))
 // 沒有有效許可就不能開救災事件 / 據點（後端會擋）：隱藏入口並說明，公益清單不受影響
 const reliefOk = computed(() => hasValid.value)
 const hasGeneral = computed(() => sites.value.some(s => !s.event_id))
-// 已通過組織的 owner 可維護公開簡介與聯絡方式（不重審）；後端不支援清空欄位，只送有改且非空白的
+// 已通過組織的 owner 可維護公開簡介與聯絡方式（不重審）；只送有改的欄位
 const PROFILE = ['website', 'intro', 'contact_name', 'contact_title', 'contact_phone', 'public_email', 'public_phone']
-const profile = reactive<Record<string, string>>({}), profileMsg = ref('')
+const profile = reactive<Record<string, string>>({}), profileMsg = ref(''), profileErr = ref('')
 const fillProfile = () => PROFILE.forEach((f) => { profile[f] = org.value?.[f] ?? '' })
 async function saveProfile() {
-  err.value = profileMsg.value = ''; busy.value = true
+  err.value = profileMsg.value = profileErr.value = ''; busy.value = true
+  // 這三欄後端不接受空字串（422）：還原並說明；其餘欄位送 '' 即清空
+  const cleared = ['contact_name', 'contact_phone', 'public_email'].filter(f => !profile[f]?.trim() && org.value[f])
+  cleared.forEach((f) => { profile[f] = org.value[f] })
+  if (cleared.length) profileErr.value = `${cleared.map(f => t(`org.apply.f.${f}`)).join('、')}：${t('errors.fields.REQUIRED')}`
   try {
-    const body = Object.fromEntries(PROFILE.map(f => [f, profile[f]?.trim() ?? '']).filter(([f, v]) => v && v !== (org.value[f!] ?? '')))
+    const body = Object.fromEntries(PROFILE.map(f => [f, profile[f]?.trim() ?? '']).filter(([f, v]) => v !== (org.value[f!] ?? '')))
     if (Object.keys(body).length) {
       const sent = { ...profile }
-      org.value = await api(`/orgs/${id}`, { method: 'PATCH', body })
+      const r = await api<any>(`/orgs/${id}`, { method: 'PATCH', body })
+      org.value = { ...r, logo_url: org.value.logo_url } // Logo 由 setLogo 管，避免舊回應蓋掉
       PROFILE.forEach((f) => { if (profile[f] === sent[f]) profile[f] = org.value?.[f] ?? '' }) // 等待中新打的字不蓋掉
     }
-    profileMsg.value = t('org.console.profileSaved')
+    if (!cleared.length || Object.keys(body).length) profileMsg.value = t('org.console.profileSaved')
   } catch (e) { err.value = errMsg(e) } finally { busy.value = false }
 }
 // Logo：上傳元件取得 key 後立即掛上（null＝移除）；verified 改 Logo 不重審
-const logoReset = ref(0)
+const logoReset = ref(0), logoErr = ref(''), logoRetry = ref<string | null>(null)
+let logoSeq = 0, logoTail: Promise<unknown> = Promise.resolve()
 async function setLogo(k: string | null) {
-  err.value = profileMsg.value = ''; busy.value = true
-  try { org.value = await api(`/orgs/${id}`, { method: 'PATCH', body: { logo_key: k } }); if (!k) logoReset.value++ } catch (e) { err.value = errMsg(e) } finally { busy.value = false }
+  const mine = ++logoSeq, prev = org.value.logo_url
+  logoErr.value = profileMsg.value = ''; logoRetry.value = null
+  if (!k) { org.value.logo_url = null; logoReset.value++ }
+  const send = logoTail.then(() => api<any>(`/orgs/${id}`, { method: 'PATCH', body: { logo_key: k } }))
+  logoTail = send.catch(() => {})
+  try {
+    const r = await send
+    if (mine === logoSeq) org.value.logo_url = r?.logo_url ?? null
+  } catch (e) {
+    if (mine !== logoSeq) return
+    // 重掛上傳元件，拿掉沒掛上的預覽與「完成」
+    org.value.logo_url = prev; logoErr.value = errMsg(e); logoRetry.value = k; logoReset.value++
+  }
 }
 const loadPermits = async () => { permits.value = await api(`/orgs/${id}/permits`) }
 if (current.value !== id) adopt(id)
@@ -177,13 +194,15 @@ async function applyPermit(pid: string) {
         <h2 class="c-h2">{{ $t('org.console.profile') }}</h2>
         <p class="c-mute">{{ $t('org.console.profileHint') }}</p>
         <CreatorImageUploader :key="logoReset" purpose="cover" :label="$t('org.apply.logo')" :current-url="org.logo_url" @update:model-value="setLogo" />
-        <button v-if="org.logo_url" type="button" class="c-btn" :disabled="busy" @click="setLogo(null)">{{ $t('org.apply.logoRemove') }}</button>
+        <button v-if="org.logo_url" type="button" class="c-btn" @click="setLogo(null)">{{ $t('org.apply.logoRemove') }}</button>
+        <p v-if="logoErr" class="c-err" role="alert">{{ logoErr }} <button v-if="logoRetry" type="button" class="c-btn" @click="setLogo(logoRetry)">{{ $t('lists.common.retry') }}</button></p>
         <form class="oh-prof" @submit.prevent="saveProfile">
           <label v-for="f in PROFILE" :key="f" class="c-field" :class="{ 'oh-wide': f === 'intro' }">
             <span>{{ $t(`org.apply.f.${f}`) }}</span>
             <textarea v-if="f === 'intro'" v-model="profile[f]" :name="f" rows="4" maxlength="2000" />
             <input v-else v-model="profile[f]" :name="f" :type="f === 'public_email' ? 'email' : f.endsWith('phone') ? 'tel' : 'text'" autocomplete="off">
           </label>
+          <p v-if="profileErr" class="c-err oh-wide" role="alert">{{ profileErr }}</p>
           <p v-if="profileMsg" class="c-ok oh-wide" role="status">{{ profileMsg }}</p>
           <button class="c-btn primary" :disabled="busy">{{ $t('org.console.profileSave') }}</button>
         </form>

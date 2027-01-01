@@ -6,6 +6,8 @@ const { api } = useApi()
 const { t } = useI18n()
 const MAX = 5 * 1024 * 1024
 const preview = ref<string | null>(null)
+let before: string | null = null // 上傳中先留著上一張的預覽，失敗時還原
+const free = (u: string | null) => { if (u) URL.revokeObjectURL(u) }
 const state = ref<'idle' | 'uploading' | 'done' | 'fail'>(props.modelValue ? 'done' : 'idle') // 重新掛載時（還原草稿）仍提示已上傳
 const msg = ref('')
 const last = shallowRef<File | null>(null)
@@ -26,6 +28,7 @@ async function upload(f: File) {
   last.value = f; msg.value = ''
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(f.type)) { state.value = 'fail'; msg.value = t('creator.image.typeError'); return }
   if (f.size > MAX * 4) { state.value = 'fail'; msg.value = t('creator.image.tooBig'); return }
+  before = preview.value; preview.value = URL.createObjectURL(f) // 不等上傳完成就先顯示
   state.value = 'uploading'; emit('busy', true)
   try {
     const blob = await shrink(f)
@@ -36,16 +39,16 @@ async function upload(f: File) {
     const r = await fetch(p.upload_url, { method: p.method || 'PUT', headers, body: blob })
     if (!r.ok) throw new Error(t('creator.image.uploadFail'))
     await api('/uploads/confirm', { method: 'POST', body: { object_key: p.object_key } }) // 後端去 EXIF 並寫入公開 key
-    if (preview.value) URL.revokeObjectURL(preview.value)
-    preview.value = URL.createObjectURL(blob)
+    free(before); before = null
     emit('update:modelValue', p.object_key)
     state.value = 'done'
   } catch (e: any) {
+    free(preview.value); preview.value = before; before = null
     state.value = 'fail'; msg.value = e instanceof CreatorApiError ? errMsg(e) : e.message || t('creator.image.uploadFail')
   } finally { emit('busy', false) }
 }
 // 上傳中表單被關閉：卸載後的 emit 會被 Vue 忽略，要趁現在解除父層的停用狀態
-onBeforeUnmount(() => { if (state.value === 'uploading') emit('busy', false) })
+onBeforeUnmount(() => { if (state.value === 'uploading') emit('busy', false); free(preview.value); free(before) })
 function pick(ev: Event) {
   const f = (ev.target as HTMLInputElement).files?.[0]
   if (f) upload(f)

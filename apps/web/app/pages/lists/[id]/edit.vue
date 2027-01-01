@@ -8,10 +8,11 @@ const id = route.params.id as string
 const { api } = useApi()
 const w = ref<any>(null)
 const items = ref<any[]>([])
-const loading = ref(true), err = ref(''), msg = ref(''), stale = ref(false)
+const loading = ref(true), loadErr = ref(''), err = ref(''), msg = ref(''), stale = ref(false), kept = ref(false)
+const errEl = ref<HTMLElement>()
 const sheet = ref(false), editing = ref<any>(null), prefill = ref<ItemPrefill>({})
 const del = ref<any>(null), delBusy = ref(false), delErr = ref('')
-const pubBusy = ref(false), pubErrs = ref<string[]>([])
+const pubErrs = ref<string[]>([])
 const canNativeShare = ref(false), invite = ref<any>(null), inviteOn = ref(false), inviteBusy = ref(false), inviteErr = ref('')
 const external = ref(false), copied = ref(false), showShare = ref(false)
 const rcpt2 = reactive({ name: '', phone: '' }), rcptMask = ref<any>(null) // 組織清單收件人：後端只回遮罩值，留空 = 不修改
@@ -50,34 +51,59 @@ async function loadPermits() {
   if (!relief.value || general.value) return
   try { permits.value = await api(`/orgs/${w.value.org_id}/permits`) } catch { /* 許可清單失敗不擋編輯 */ }
 }
-const coverPreset = ref<string | null>(null), coverKey = ref<string | null>(null), coverBusy = ref(false)
+const coverPreset = ref<string | null>(null), coverKey = ref<string | null>(null), coverBusy = ref(false), coverErr = ref('')
+const metaOf = (x: any): Record<string, any> => ({ title: x.title, description: x.description ?? '', event_date: x.event_date ?? '', closes_at: toLocalInput(x.closes_at), show_claimer_names: x.show_claimer_names, visibility: x.visibility, claim_ttl_hours: x.claim_ttl_hours, birthday_notify: !!x.birthday_notify, surprise_mode: !!x.surprise_mode })
 // 未儲存偵測：與最後一次載入 / 儲存的設定比對（封面另外即時儲存，不算在內）
 const snap = ref('')
 const snapNow = () => JSON.stringify(meta)
 const dirty = computed(() => !!snap.value && snapNow() !== snap.value)
-function revert() { Object.assign(meta, JSON.parse(snap.value)); surpriseErr.value = '' }
+// 表單輸入所依據的版本：背景重抓會推進 w.updated_at，拿它送出就偵測不到別處的修改
+const base: Record<string, string | undefined> = { meta: undefined, loc: undefined }
+// keep：保留使用者改過的欄位，其餘換成伺服器的值
+function syncForm(keep = false) {
+  const was = keep ? JSON.parse(snap.value) : null, now = metaOf(w.value)
+  for (const k in now) if (!was || meta[k] === was[k]) meta[k] = now[k]
+  snap.value = JSON.stringify(now); base.meta = w.value.updated_at
+}
+function revert() { syncForm(); surpriseErr.value = '' }
 // 驚喜模式開關或活動日一有變動就清掉舊的錯誤訊息
 watch(() => [meta.surprise_mode, meta.event_date], () => { surpriseErr.value = '' })
 let poll: any
 
+const COVER = `list-cover:${id}`, ORDER = `item-order:${id}`, STATUS = `list-status:${id}`
+// writes：每次寫入成功加一，讀取期間有寫入完成就重抓，避免較早的回應蓋掉新狀態
+let loadSeq = 0, writes = 0, gone = false, adopt = false
 async function load(quiet = false) {
+  if (gone) return
+  const seq = ++loadSeq
   if (!quiet) loading.value = true
   try {
-    const r = await api(`/wishlists/${id}`)
-    if (!quiet || !locDirty.value) loc.value = r.wishlist.location ?? null
-    w.value = r.wishlist; items.value = r.items
-    if (!quiet || !dirty.value) { // 背景重載（圖片輪詢、品項儲存後）不蓋掉還沒存的設定
-      Object.assign(meta, { title: r.wishlist.title, description: r.wishlist.description ?? '', event_date: r.wishlist.event_date ?? '', closes_at: toLocalInput(r.wishlist.closes_at), show_claimer_names: r.wishlist.show_claimer_names, visibility: r.wishlist.visibility, claim_ttl_hours: r.wishlist.claim_ttl_hours, birthday_notify: !!r.wishlist.birthday_notify, surprise_mode: !!r.wishlist.surprise_mode })
-      coverPreset.value = r.wishlist.cover_preset ?? null; coverKey.value = null
-      snap.value = snapNow()
-    }
-    err.value = ''; stale.value = false
-  } catch (e) { err.value = errMsg(e) } finally { loading.value = false }
+    let r: any, at: number
+    do {
+      at = writes
+      r = await api(`/wishlists/${id}`)
+      if (gone || seq !== loadSeq) return
+    } while (at !== writes)
+    const keep = dirty.value, keepLoc = locDirty.value // 背景重載不蓋掉還沒存的設定
+    const mine = (key: string) => !!w.value && optimisticPending(key) // 剛進頁時沒有畫面狀態可保留
+    const keepCover = mine(COVER)
+    if (mine(STATUS)) r.wishlist.status = w.value.status
+    items.value = mine(ORDER) ? inOrder(items.value.map(i => i.id), r.items) : r.items
+    w.value = r.wishlist
+    if (!keep || adopt) syncForm(keep)
+    if (!keepLoc) loc.value = r.wishlist.location ?? null
+    if (!keepLoc || adopt) base.loc = r.wishlist.updated_at
+    if (!keepCover) coverPreset.value = r.wishlist.cover_preset ?? null
+    if (adopt) { adopt = false; err.value = ''; stale.value = false; kept.value = dirty.value || locDirty.value || !!coverKey.value }
+    loadErr.value = ''
+  } catch (e) { if (gone || seq !== loadSeq) return; loadErr.value = errMsg(e) } finally { if (seq === loadSeq) loading.value = false }
   loadReceipts(); if (!permits.value.length) loadPermits()
-  if (w.value?.type === 'relief') rcptMask.value = await api(`/wishlists/${id}/shipping-address`).catch(() => null)
   clearTimeout(poll)
   if (items.value.some(i => i.image_status === 'pending')) poll = setTimeout(() => load(true), 4000) // 圖片處理中輪詢
+  if (relief.value) rcptMask.value = await api(`/wishlists/${id}/shipping-address`).catch(() => null)
 }
+// 版本衝突後改以最新版本為準；使用者還沒存的輸入保留，由他再次儲存
+function reload() { adopt = true; return load(true) }
 onMounted(async () => {
   canNativeShare.value = typeof navigator !== 'undefined' && !!navigator.share
   await load()
@@ -86,7 +112,7 @@ onMounted(async () => {
   if (route.query.add === '1' && !closed.value) openItem(null, sanitizeItemPrefill(route.query))
   navigateTo({ path: route.path, query: {} }, { replace: true })
 })
-onBeforeUnmount(() => clearTimeout(poll))
+onBeforeUnmount(() => { gone = true; clearTimeout(poll) })
 
 const hidden = computed(() => w.value?.moderation_status === 'hidden')
 const shareUrl = computed(() => {
@@ -96,28 +122,70 @@ const shareUrl = computed(() => {
 })
 function openItem(i: any = null, p: ItemPrefill = {}) { editing.value = i; prefill.value = p; sheet.value = true }
 const tour = useOnboarding()
-async function saved(keepOpen = false) { if (!keepOpen) sheet.value = false; await load(true); tour.refresh() }
-async function patchList(body: any, ok = t('lists.edit.saved')) {
-  msg.value = ''; err.value = ''; stale.value = false
-  try { w.value = await api(`/wishlists/${id}`, { method: 'PATCH', body: { ...body, expected_updated_at: w.value?.updated_at } }); msg.value = ok; return true }
+// 回應可能缺 support 等欄位，合併而非取代
+function putItem(n: any) {
+  const k = items.value.findIndex(i => i.id === n.id)
+  if (k < 0) items.value.push(n)
+  else items.value[k] = { ...items.value[k], ...n }
+}
+// 品項表單在版本衝突後取得的最新版本
+function reloadedItem(i: any) { putItem(i); editing.value = i }
+function saved(keepOpen = false, item?: any) {
+  if (!keepOpen) sheet.value = false
+  if (item) putItem(item)
+  writes++; load(true); tour.refresh()
+}
+function clearMsg() { msg.value = ''; err.value = ''; stale.value = false; kept.value = false }
+// 錯誤在頁首、按鈕可能在很下方：捲過去才看得到
+function fail(e: any) {
+  stale.value = e.code === 'STALE_VERSION'
+  err.value = stale.value ? t('lists.edit.errStale') : errMsg(e)
+  nextTick(() => errEl.value?.scrollIntoView({ block: 'center' }))
+}
+// 清單 PATCH 依序送出、送出當下才讀版本：並行時後面的請求會帶舊版本而得到假的衝突
+let patchQ: Promise<unknown> = Promise.resolve()
+function sendPatch(body: any, form?: string): Promise<any> {
+  const run = patchQ.then(async () => {
+    const at = w.value.updated_at
+    const r = await api(`/wishlists/${id}`, { method: 'PATCH', body: { ...body, expected_updated_at: form ? base[form] : at } })
+    // 自己的操作只推進與伺服器同步的表單；落後的（別處改過）留著，儲存時才會提示衝突
+    for (const k in base) if (k === form || base[k] === at) base[k] = r.updated_at
+    w.value = r; writes++
+    return r
+  })
+  patchQ = run.catch(() => {})
+  return run
+}
+// 進行中的操作：值為選單等待中要顯示的新值，或 true
+const busy = reactive<Record<string, any>>({})
+async function patchList(key: string, body: any, ok = t('lists.edit.saved')) {
+  if (busy[key]) return false
+  clearMsg()
+  busy[key] = body[key] || true
+  try { await sendPatch(body, key in base ? key : undefined); msg.value = ok; return true }
   catch (e: any) {
-    if (e.code === 'STALE_VERSION') { stale.value = true; err.value = t('lists.edit.errStale'); return false }
-    err.value = errMsg(e)
+    fail(e)
     if (e.code === 'WISHLIST_NOT_PUBLISHABLE') {
       pubErrs.value = (e.errors || []).map((x: any) => x.detail)
       if ((e.errors || []).some((x: any) => x.code === 'SHIPPING_ADDRESS_REQUIRED')) openAddress()
     }
     return false
-  }
+  } finally { delete busy[key] }
+}
+const closedEl = ref<HTMLElement>()
+function unarchive() {
+  clearMsg()
+  optimisticSet(STATUS, 'archived', 'closed', (v) => { w.value = { ...w.value, status: v } }, v => sendPatch({ status: v })).catch(fail)
+  nextTick(() => closedEl.value?.focus()) // 按鈕隨即消失，焦點留在同一段說明
 }
 async function saveRecipient() {
   const body: any = {}
   if (rcpt2.name.trim()) body.recipient_name = rcpt2.name.trim()
   if (rcpt2.phone.trim()) body.recipient_phone = rcpt2.phone.trim()
   if (!Object.keys(body).length) return
-  if (await patchList(body)) { rcpt2.name = ''; rcpt2.phone = ''; rcptMask.value = await api(`/wishlists/${id}/shipping-address`).catch(() => null) }
+  if (await patchList('rcpt', body)) { rcpt2.name = ''; rcpt2.phone = ''; rcptMask.value = await api(`/wishlists/${id}/shipping-address`).catch(() => null) }
 }
-async function saveLocation() { locSaved.value = await patchList({ location: loc.value }, '') } // 成功訊息顯示在位置欄位旁，不用設定區的 msg
+async function saveLocation() { locSaved.value = await patchList('loc', { location: loc.value }, '') } // 成功訊息顯示在位置欄位旁，不用設定區的 msg
 async function saveMeta() {
   surpriseErr.value = ''
   const surprise = !relief.value && meta.surprise_mode !== !!w.value?.surprise_mode // 只有變更才送
@@ -130,48 +198,69 @@ async function saveMeta() {
   if (!relief.value && !w.value?.org_id && meta.birthday_notify !== !!w.value?.birthday_notify) body.birthday_notify = meta.birthday_notify
   if (!relief.value) body.visibility = meta.visibility // 救災據點的可見性由後端固定
   if (surprise) body.surprise_mode = meta.surprise_mode
-  // 封面互斥；沒動就不送
-  if (coverKey.value) Object.assign(body, { cover_image_key: coverKey.value, cover_preset: null })
-  else if (coverPreset.value !== (w.value?.cover_preset ?? null)) Object.assign(body, { cover_preset: coverPreset.value, cover_image_key: null })
+  // 封面平常即時儲存；只有上次沒存成功的上傳圖會跟著送
+  const key = optimisticPending(COVER) ? null : coverKey.value
+  if (key) Object.assign(body, { cover_image_key: key, cover_preset: null })
   const sent = snapNow() // 等待中新輸入的內容仍算未儲存
-  if (!await patchList(body)) return
-  coverKey.value = null
+  if (!await patchList('meta', body)) return
+  if (key && coverKey.value === key) { coverKey.value = null; coverErr.value = ''; coverPreset.value = w.value.cover_preset ?? null }
   snap.value = sent
 }
-// 封面上傳完成或點選預設圖就直接儲存；失敗時留著，按「儲存設定」會再送一次
-watch([coverPreset, coverKey], async () => {
-  if (!w.value) return
-  const body = coverKey.value ? { cover_image_key: coverKey.value, cover_preset: null }
-    : coverPreset.value !== (w.value.cover_preset ?? null) ? { cover_preset: coverPreset.value, cover_image_key: null } : null
-  if (body && await patchList(body, t('lists.edit.coverSaved'))) coverKey.value = null
-})
+// 封面上傳完成或點選預設圖就直接儲存；失敗時選取還原，上傳的圖留著 key，可按重試或「儲存設定」再送
+const pickCover = () => nextTick(saveCover) // 元件一次操作會先後更新兩個值，等都到齊再送
+async function saveCover() {
+  coverErr.value = ''
+  const key = coverKey.value, was = w.value.cover_preset ?? null
+  if (!key && coverPreset.value === was && !optimisticPending(COVER)) return
+  clearMsg()
+  try {
+    const r = await optimisticSet(COVER, { key: null, preset: was }, { key, preset: key ? null : coverPreset.value },
+      (v: { key: string | null, preset: string | null }) => { coverPreset.value = v.preset },
+      v => sendPatch({ cover_image_key: v.key, cover_preset: v.preset }))
+    if (!r) return // 已有更新的一次選取，由它負責
+    msg.value = t('lists.edit.coverSaved')
+    if (coverKey.value === key) coverKey.value = null
+  } catch (e: any) { if (e.code === 'STALE_VERSION') fail(e); else coverErr.value = errMsg(e) }
+}
 async function publish() {
-  pubBusy.value = true; pubErrs.value = []
-  if (await patchList({ status: 'active' }, t('lists.edit.published'))) {
+  pubErrs.value = []
+  if (await patchList('status', { status: 'active' }, t('lists.edit.published'))) {
     showShare.value = true; tour.refresh()
   }
-  pubBusy.value = false
 }
 async function remove(force = false) {
+  const it = del.value
   delBusy.value = true; delErr.value = ''
-  try { await api(`/items/${del.value.id}`, { method: 'DELETE', query: force ? { force: true } : {} }); del.value = null; await load(true) }
-  catch (e: any) {
+  try {
+    await ordering // 排序的品項集合要與後端一致，先讓它送完
+    await api(`/items/${it.id}`, { method: 'DELETE', query: force ? { force: true } : {} })
+    const k = items.value.findIndex(i => i.id === it.id)
+    items.value = items.value.filter(i => i.id !== it.id)
+    del.value = null; writes++; load(true)
+    nextTick(() => ((document.querySelectorAll('.ed-edit')[k] ?? document.querySelector('.ed-add')) as HTMLElement | null)?.focus({ preventScroll: true }))
+  } catch (e: any) {
     // 眾籌品項已達標（點數已扣款、進入採購）時 force 也刪不掉：顯示後端原因，不提供「一併刪除」
-    const funded = del.value.funding_mode === 'crowdfund' && del.value.funding_status && del.value.funding_status !== 'open'
+    const funded = it.funding_mode === 'crowdfund' && it.funding_status && it.funding_status !== 'open'
     if (e.code === 'ITEM_HAS_CLAIMS' && !force && !funded) delErr.value = t('lists.edit.errHasClaims')
     else delErr.value = errMsg(e)
-    if (e.code === 'ITEM_HAS_CLAIMS' && !funded) del.value.force = true
+    if (e.code === 'ITEM_HAS_CLAIMS' && !funded) it.force = true
   } finally { delBusy.value = false }
 }
-// 連按排序時依序送出：並行的請求可能晚到先寫，後端留下的順序會與畫面不同
-let reorderQ: Promise<unknown> = Promise.resolve()
+// 依 ids 重排；不在其中的（期間新增）排最後，與後端一致
+function inOrder(ids: string[], list: any[]) {
+  const at = new Map(ids.map((x, k) => [x, k]))
+  return [...list].sort((a, b) => (at.get(a.id) ?? ids.length) - (at.get(b.id) ?? ids.length))
+}
+let ordering: Promise<unknown> = Promise.resolve()
 function move(i: number, d: number) {
-  const a = [...items.value]; const j = i + d
-  if (j < 0 || j >= a.length) return
-  ;[a[i], a[j]] = [a[j], a[i]]
-  items.value = a
-  reorderQ = reorderQ.then(() => api(`/wishlists/${id}/items/reorder`, { method: 'POST', body: { item_ids: a.map(x => x.id) } }))
-    .catch(async (e) => { err.value = errMsg(e); await load(true) })
+  const prev = items.value.map(x => x.id), next = [...prev], j = i + d
+  if (j < 0 || j >= next.length) return
+  ;[next[i], next[j]] = [next[j], next[i]]
+  clearMsg()
+  ordering = optimisticSet(ORDER, prev, next, (ids) => { items.value = inOrder(ids, items.value) },
+    // 送出當下才取品項：期間新增 / 刪除過，後端要求 id 集合完全一致
+    async () => { await api(`/wishlists/${id}/items/reorder`, { method: 'POST', body: { item_ids: items.value.map(x => x.id) } }); writes++ })
+    .catch((e) => { fail(e); load(true) })
 }
 async function copy() {
   try { await copyText(shareUrl.value); copied.value = true; setTimeout(() => (copied.value = false), 2000) }
@@ -182,13 +271,13 @@ const canInvite = computed(() => ['friends', 'selected'].includes(w.value?.visib
 watch(() => w.value?.visibility, () => { invite.value = null; inviteOn.value = false; inviteErr.value = '' })
 // 好友清單每次打開分享面板都自動附上邀請（附清單的邀請可並存，不會讓舊連結失效）；已有快取就不重建
 // 摯友清單不自動附上：接受邀請的人會被加入擁有者的摯友名單，須由使用者手動打開
-watch(showShare, (open) => { if (open && w.value?.visibility === 'friends' && canInvite.value) { inviteOn.value = true; toggleInvite(true) } })
-async function toggleInvite(auto = false) {
+watch(showShare, (open) => { if (open && w.value?.visibility === 'friends' && canInvite.value) { inviteOn.value = true; toggleInvite() } })
+async function toggleInvite() {
   inviteErr.value = ''
   if (!inviteOn.value || invite.value) return // 已有快取就不再建新權杖
   inviteBusy.value = true
   try { invite.value = await api('/friends/invites', { method: 'POST', body: { wishlist_id: id } }) }
-  catch (e) { inviteOn.value = false; if (!auto) inviteErr.value = errMsg(e) } finally { inviteBusy.value = false }
+  catch (e) { inviteOn.value = false; inviteErr.value = errMsg(e) } finally { inviteBusy.value = false }
 }
 // 收回邀請：撤銷這份清單所有有效邀請；面板仍開著時不會自動重建（自動附上只在打開面板時觸發）
 const revokeAsk = ref(false), revokeBusy = ref(false), revokeErr = ref(''), revokedOk = ref(false)
@@ -219,10 +308,12 @@ const closed = computed(() => w.value && ['closed', 'archived'].includes(w.value
       <NuxtLink :to="`/lists/${id}/progress`" class="c-btn">{{ $t('lists.common.progress') }}</NuxtLink>
     </CreatorHeader>
     <p v-if="loading" class="c-mute" role="status">{{ $t('lists.common.loading') }}</p>
-    <p v-if="err" class="c-err" role="alert">{{ err }} <button class="c-btn" @click="load()">{{ stale ? $t('lists.common.reload') : $t('lists.common.retry') }}</button></p>
+    <p v-if="loadErr" class="c-err" role="alert">{{ loadErr }} <button class="c-btn" @click="load(!!w)">{{ $t('lists.common.retry') }}</button></p>
+    <p v-if="err" ref="errEl" class="c-err" role="alert">{{ err }} <button v-if="stale" class="c-btn" @click="reload">{{ $t('lists.common.reload') }}</button></p>
+    <p v-if="kept" class="c-mute" role="status">{{ $t('lists.common.kept') }}</p>
     <template v-if="w">
       <div v-if="hidden" class="c-card bad c-err" role="alert">{{ $t('lists.edit.hidden', { reason: w.moderation_reason ? $t('lists.common.reasonSuffix', { reason: w.moderation_reason }) : '' }) }} <SupportLink :topic="w.title" /></div>
-      <p v-if="closed" class="c-mute">{{ $t('lists.edit.closedMsg', { state: w.status === 'closed' ? $t('lists.edit.stateClosed') : $t('lists.edit.stateArchived') }) }} <button v-if="w.status === 'archived'" class="c-btn" @click="patchList({ status: 'closed' })">{{ $t('lists.edit.unarchive') }}</button></p>
+      <p v-if="closed" ref="closedEl" class="c-mute" tabindex="-1">{{ $t('lists.edit.closedMsg', { state: w.status === 'closed' ? $t('lists.edit.stateClosed') : $t('lists.edit.stateArchived') }) }} <button v-if="w.status === 'archived'" class="c-btn" @click="unarchive">{{ $t('lists.edit.unarchive') }}</button></p>
       <ul v-if="pubErrs.length" class="c-err" role="alert"><li v-for="x in pubErrs" :key="x">{{ x }}</li></ul>
 
       <div class="c-split"><div>
@@ -262,21 +353,21 @@ const closed = computed(() => w.value && ['closed', 'archived'].includes(w.value
         <form v-if="!general" class="c-mb16" @submit.prevent="saveLocation">
           <CreatorSiteLocationPicker v-model="loc" :disabled="w.status === 'archived'" />
           <p v-if="locSaved" class="c-ok" role="status">{{ $t('lists.edit.saved') }}</p>
-          <button class="c-btn" :disabled="w.status === 'archived' || !locDirty">{{ $t('org.relief.locSave') }}</button>
+          <button class="c-btn" :disabled="w.status === 'archived' || !locDirty || busy.loc">{{ $t('org.relief.locSave') }}</button>
           <span v-if="locDirty" class="ed-unsaved" role="status">{{ $t('lists.edit.unsaved') }}</span>
         </form>
         <label v-if="!general" class="c-field"><span>{{ $t('org.relief.permitLabel') }}</span>
-          <select name="permit_id" :value="w.permit_id" @change="patchList({ permit_id: ($event.target as HTMLSelectElement).value })"><option v-for="p in permitOpts" :key="p.id" :value="p.id">{{ p.permit_no }} · {{ p.valid_from }} - {{ p.valid_to }}{{ p.valid_to < taipeiToday() ? ` (${$t('org.relief.permitExpiredOpt')})` : '' }}</option></select>
+          <select name="permit_id" :value="busy.permit_id || w.permit_id" :disabled="!!busy.permit_id" @change="patchList('permit_id', { permit_id: ($event.target as HTMLSelectElement).value })"><option v-for="p in permitOpts" :key="p.id" :value="p.id">{{ p.permit_no }} · {{ p.valid_from }} - {{ p.valid_to }}{{ p.valid_to < taipeiToday() ? ` (${$t('org.relief.permitExpiredOpt')})` : '' }}</option></select>
           <small class="c-mute">{{ $t('org.relief.permitResumeHint') }}</small>
         </label>
         <form class="c-mt12 c-mb16" @submit.prevent="saveRecipient">
           <label class="c-field"><span>{{ $t('org.relief.stRecipient') }}</span><input v-model="rcpt2.name" name="recipient_name" maxlength="50" :disabled="closed"></label>
           <label class="c-field"><span>{{ $t('org.relief.stPhone') }}</span><input v-model="rcpt2.phone" name="recipient_phone" type="tel" maxlength="20" :disabled="closed"></label>
           <small v-if="rcptMask?.has_shipping_address" class="c-mute">{{ $t('org.relief.rcptKeep', { name: rcptMask.recipient_name, phone: rcptMask.phone }) }}</small>
-          <button class="c-btn c-mt" :disabled="closed || (!rcpt2.name.trim() && !rcpt2.phone.trim())">{{ $t('org.relief.rcptSave') }}</button>
+          <button class="c-btn c-mt" :disabled="closed || busy.rcpt || (!rcpt2.name.trim() && !rcpt2.phone.trim())">{{ $t('org.relief.rcptSave') }}</button>
         </form>
         <label class="c-field"><span>{{ $t(general ? 'org.relief.gSiteStatusLabel' : 'org.relief.siteStatusLabel') }}</span>
-          <select name="site_status" :value="w.site_status" @change="patchList({ site_status: ($event.target as HTMLSelectElement).value })"><option v-for="s in ['active', 'paused', 'closed']" :key="s" :value="s">{{ $t(`org.relief.siteStatus.${s}`) }}</option></select>
+          <select name="site_status" :value="busy.site_status || w.site_status" :disabled="!!busy.site_status" @change="patchList('site_status', { site_status: ($event.target as HTMLSelectElement).value })"><option v-for="s in ['active', 'paused', 'closed']" :key="s" :value="s">{{ $t(`org.relief.siteStatus.${s}`) }}</option></select>
           <small v-if="items.some(i => i.funding_mode === 'crowdfund')" class="c-mute">{{ $t('org.relief.fundingNoRefundHint') }}</small>
         </label>
       </section>
@@ -293,7 +384,8 @@ const closed = computed(() => w.value && ['closed', 'archived'].includes(w.value
           <label class="c-field"><span>{{ $t('lists.edit.desc') }}</span><textarea v-model="meta.description" rows="2" /></label>
           <label class="c-field"><span>{{ $t('lists.edit.event') }}</span><input v-model="meta.event_date" type="date"></label>
           <label class="c-field"><span>{{ $t('lists.edit.closes') }}</span><input v-model="meta.closes_at" type="datetime-local"></label>
-          <CreatorCoverPicker v-model:preset="coverPreset" v-model:image-key="coverKey" :current-url="w.cover_image_url" @busy="coverBusy = $event" />
+          <CreatorCoverPicker v-model:preset="coverPreset" v-model:image-key="coverKey" :current-url="w.cover_image_url" @update:preset="pickCover" @update:image-key="pickCover" @busy="coverBusy = $event" />
+          <p v-if="coverErr" class="c-err" role="alert">{{ coverErr }} <button v-if="coverKey" type="button" class="c-btn" @click="saveCover">{{ $t('lists.common.retry') }}</button></p>
           <CreatorTtlPicker v-model="meta.claim_ttl_hours" />
           <label v-if="!relief" class="c-switch"><input v-model="meta.show_claimer_names" type="checkbox"><span>{{ $t('lists.edit.showNames') }}<br><small class="c-mute">{{ $t('lists.edit.showNamesHint') }}</small></span></label>
           <CreatorVisibilityPicker v-if="!relief" v-model:visibility="meta.visibility" />
@@ -303,11 +395,11 @@ const closed = computed(() => w.value && ['closed', 'archived'].includes(w.value
             <p v-if="surpriseErr" class="c-err" role="alert">{{ surpriseErr }}</p>
           </template>
           <p v-if="msg" class="c-ok" role="status">{{ msg }}</p>
-          <button class="c-btn block" :disabled="coverBusy">{{ $t('lists.edit.saveSettings') }}</button>
+          <button class="c-btn block" :disabled="coverBusy || busy.meta">{{ $t('lists.edit.saveSettings') }}</button>
         </form>
         <div class="c-row c-mt">
-          <button v-if="w.status === 'active'" class="c-btn c-grow" @click="patchList({ status: 'closed' }, $t('lists.edit.ended'))">{{ $t('lists.edit.endList') }}</button>
-          <button v-if="w.status === 'closed'" class="c-btn c-grow" @click="patchList({ status: 'active' }, $t('lists.edit.reopened'))">{{ $t('lists.edit.reopen') }}</button>
+          <button v-if="w.status === 'active'" class="c-btn c-grow" :disabled="!!busy.status" @click="patchList('status', { status: 'closed' }, $t('lists.edit.ended'))">{{ $t('lists.edit.endList') }}</button>
+          <button v-if="w.status === 'closed'" class="c-btn c-grow" :disabled="!!busy.status" @click="patchList('status', { status: 'active' }, $t('lists.edit.reopened'))">{{ $t('lists.edit.reopen') }}</button>
         </div>
       </details>
       </aside></div>
@@ -315,15 +407,15 @@ const closed = computed(() => w.value && ['closed', 'archived'].includes(w.value
       <div v-if="dirty || w.status !== 'archived'" class="c-bottom"><div v-if="dirty" class="ed-dirty">
         <span class="c-grow" role="status">{{ $t('lists.edit.unsaved') }}</span>
         <button type="button" class="c-btn" @click="revert">{{ $t('lists.edit.revert') }}</button>
-        <button form="ed-settings" class="c-btn primary" :disabled="coverBusy">{{ $t('lists.edit.saveShort') }}</button>
+        <button form="ed-settings" class="c-btn primary" :disabled="coverBusy || busy.meta">{{ $t('lists.edit.saveShort') }}</button>
       </div><div v-else>
         <span v-if="w.status === 'draft' && !items.length" class="c-mute c-small ed-why">{{ $t('lists.edit.needItem') }}</span>
-        <button v-if="w.status === 'draft'" class="c-btn primary c-grow" :disabled="pubBusy || !items.length" @click="publish">{{ pubBusy ? $t('lists.edit.publishing') : $t('lists.edit.publish') }}</button>
+        <button v-if="w.status === 'draft'" class="c-btn primary c-grow" :disabled="!!busy.status || !items.length" @click="publish">{{ busy.status ? $t('lists.edit.publishing') : $t('lists.edit.publish') }}</button>
         <button v-else-if="w.status !== 'archived'" class="c-btn primary c-grow" :disabled="hidden" @click="showShare = true">{{ $t('lists.edit.share') }}</button>
       </div></div>
     </template>
 
-    <CreatorItemSheet :open="sheet" :wishlist-id="id" :item="editing" :prefill="prefill" :relief="relief" :event-date="w?.event_date" :has-address="!!w?.has_shipping_address" @close="sheet = false" @saved="saved" @reload="saved()" @address="openAddress(true)" />
+    <CreatorItemSheet :open="sheet" :wishlist-id="id" :item="editing" :prefill="prefill" :relief="relief" :event-date="w?.event_date" :has-address="!!w?.has_shipping_address" @close="sheet = false" @saved="saved" @reload="reloadedItem" @address="openAddress(true)" />
     <CreatorReceiptSheet :org="w?.org_id ?? ''" :item="rcptItem" @close="rcpt = null" @saved="receiptSaved" />
     <CreatorConfirm :open="!!del" :title="$t('lists.edit.delTitle')" :text="$t('lists.edit.delText', { title: del?.title })" :ok="del?.force ? $t('lists.edit.delForce') : $t('lists.edit.delOk')" danger :busy="delBusy" :error="delErr" @close="del = null" @ok="remove(!!del?.force)" />
     <CreatorConfirm :open="revokeAsk" :title="$t('lists.edit.revokeTitle')" :text="$t('lists.edit.revokeText')" :ok="$t('lists.edit.revoke')" danger :busy="revokeBusy" :error="revokeErr" @close="revokeAsk = false" @ok="revokeInvites" />

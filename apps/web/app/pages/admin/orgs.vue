@@ -21,12 +21,16 @@ const now = Date.now()// 等待天數以載入頁面當下計
 const rows = ref<any[]>([]), cursor = ref<string | null>(null), loading = ref(false)
 const err = ref(''), msg = ref(''), dErr = ref('') // dErr：展開的詳情內的錯誤（下載、載入詳情），顯示在卡片內而非頁首
 
+let seq = 0, lastMore = false // 較慢回來的舊請求不可蓋掉新列表
 async function load(more = false) {
+  const my = ++seq
+  lastMore = more
   loading.value = true; err.value = ''
   try {
     const r = await api('/admin/orgs', { query: { status: status.value || undefined, limit: 20, cursor: more ? cursor.value : undefined } })
+    if (my !== seq) return
     rows.value = more ? [...rows.value, ...r.data] : r.data; cursor.value = r.next_cursor ?? null
-  } catch (e) { err.value = errMsg(e) } finally { loading.value = false }
+  } catch (e) { if (my === seq) err.value = errMsg(e) } finally { if (my === seq) loading.value = false }
 }
 watch(status, () => { openId.value = null; load() })
 onMounted(async () => { await load(); if (typeof qOpen === 'string') await openById(qOpen) })
@@ -64,6 +68,19 @@ async function download(orgId: string, d: any) {
   } catch (e) { dErr.value = errMsg(e) }
 }
 
+// 審核 / 恢復成功後只更新該組織：先套確定的欄位，再以詳情回應補齊（重抓清單會丟掉已載入的分頁與捲動）
+async function refreshOrg(orgId: string | null, patch: Record<string, any>) {
+  const row = () => rows.value.find(r => r.id === orgId)
+  Object.assign(row() ?? {}, patch)
+  if (openId.value === orgId) {
+    if (detail.value?.org.id === orgId) Object.assign(detail.value.org, patch)
+    await reloadDetail()
+    const d = detail.value
+    if (d?.org.id === orgId) Object.assign(row() ?? {}, d.org, { pending_permits: d.permits.filter((p: any) => p.status === 'pending').length })
+  }
+  if (loading.value) load(lastMore)
+}
+
 // 審核動作：kind=org 或 permit；revoke 為已通過 / 已核准者的退件
 type Act = { kind: 'org' | 'permit', id: string, expectedStatus: string, decision: 'approve' | 'needs_changes' | 'reject', revoke: boolean, name: string, step: 1 | 2 }
 const act = ref<Act | null>(null)
@@ -91,9 +108,12 @@ async function submit() {
   try {
     const body: any = { decision: a.decision, expected_status: a.expectedStatus, note: note.value.trim() || undefined }
     if (a.decision === 'needs_changes') body.flagged_fields = flagged.value
-    await api(a.kind === 'org' ? `/admin/orgs/${a.id}/review` : `/admin/permits/${a.id}/review`, { method: 'POST', body })
+    const orgId = a.kind === 'org' ? a.id : openId.value
+    const res = await api(a.kind === 'org' ? `/admin/orgs/${a.id}/review` : `/admin/permits/${a.id}/review`, { method: 'POST', body })
     act.value = null; msg.value = t('admin.orgs.done')
-    await load(); if (openId.value && rows.value.some(r => r.id === openId.value)) await reloadDetail(); else openId.value = null
+    const p = a.kind === 'permit' && detail.value?.permits.find((x: any) => x.id === a.id)
+    if (p && res?.status) p.status = res.status
+    await refreshOrg(orgId, a.kind === 'org' && res?.verification_status ? { verification_status: res.verification_status } : {})
   } catch (e: any) {
     if (e.code === 'VALIDATION_FAILED' && e.errors?.[0]?.pointer === '/note') { a.step = 1; aerr.value = errMsg(e) } // 後端格式檢查比前端嚴：退回有輸入框的第一步
     else if (e.code === 'INVALID_STATE') { act.value = null; await load(); err.value = t('admin.orgs.stale'); if (openId.value) await reloadDetail() }
@@ -111,9 +131,10 @@ async function submitRestore() {
   if (!rNote.value.trim()) { rErr.value = t('admin.orgs.restore.reasonRequired'); return }
   rBusy.value = true; rErr.value = ''
   try {
-    const r = await api(`/admin/orgs/${openId.value}/restore`, { method: 'POST', body: { reason: rNote.value.trim() } })
+    const orgId = openId.value
+    const r = await api(`/admin/orgs/${orgId}/restore`, { method: 'POST', body: { reason: rNote.value.trim() } })
     restoring.value = false; restoreRes.value = { restored: r.restored?.length ?? 0, skipped: r.skipped ?? [] }; msg.value = ''
-    await load(); if (openId.value && rows.value.some(x => x.id === openId.value)) await reloadDetail(); else openId.value = null
+    await refreshOrg(orgId, { verification_status: 'verified', restorable_until: null, revoked_at: null })
   } catch (e) { rErr.value = errMsg(e) } finally { rBusy.value = false } // 409（逾期或未撤銷）顯示伺服器訊息
 }
 </script>

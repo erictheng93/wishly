@@ -26,10 +26,13 @@ function openMod(w: any) { mod.value = { id: w.id, title: w.title, hidden: w.mod
 async function doMod() {
   modBusy.value = true; modErr.value = ''
   try {
-    const hide = !mod.value!.hidden
-    await api(`/admin/wishlists/${mod.value!.id}/moderation`, { method: 'PATCH', body: hide ? { moderation_status: 'hidden', reason: reason.value.trim() } : { moderation_status: 'ok' } })
+    const hide = !mod.value!.hidden, id = mod.value!.id
+    await api(`/admin/wishlists/${id}/moderation`, { method: 'PATCH', body: hide ? { moderation_status: 'hidden', reason: reason.value.trim() } : { moderation_status: 'ok' } })
     mod.value = null; msg.value = hide ? t('admin.index.mod.hidden') : t('admin.index.mod.restored')
-    await Promise.all([loadStats(), tab.value === 'lists' ? searchLists() : 0])
+    // 只改該列：重抓會回到第一頁，還會套用尚未按搜尋的輸入
+    const w = lists.value.find(x => x.id === id)
+    if (w) w.moderation_status = hide ? 'hidden' : 'ok'
+    await loadStats()
   } catch (e) { modErr.value = errMsg(e) } finally { modBusy.value = false }
 }
 
@@ -76,7 +79,14 @@ async function doUser() {
     await api(kind === 'unlink' ? `${path}/identities/${provider}` : kind === 'recovery' ? `${path}/recovery` : kind === 'mfa' ? `${path}/mfa` : path,
       { method: kind === 'unlink' || kind === 'mfa' ? 'DELETE' : kind === 'recovery' ? 'POST' : 'PATCH', body })
     userAct.value = null; msg.value = kind === 'recovery' ? t('admin.index.userAct.recoverySent') : t('admin.index.userAct.done', { title })
-    await Promise.all([searchUsers(), loadStats()])
+    const u = users.value.find(x => x.id === user.id)
+    if (u) {
+      if (kind === 'blocked') u.blocked = body.blocked
+      if (kind === 'staff') u.staff_roles = body.staff_roles
+      if (kind === 'unlink') u.identities = u.identities.filter((i: any) => i.provider !== provider)
+      if (kind === 'mfa') u.mfa_enabled = false
+    }
+    await loadStats()
   } catch (e) { userErr.value = errMsg(e) } finally { userBusy.value = false }
 }
 // 系統旗標

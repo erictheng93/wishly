@@ -275,6 +275,8 @@
       "revoke": "Thu hồi",
       "gen": "Tạo liên kết mời",
       "revokeExisting": "Thu hồi lời mời hiện có",
+      "reqGone": "Lời mời kết bạn này không còn nữa.",
+      "revoked": "Đã thu hồi liên kết mời.",
       "incoming": "Lời mời nhận được",
       "accept": "Chấp nhận",
       "decline": "Từ chối",

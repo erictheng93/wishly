@@ -62,20 +62,23 @@ const orderByItem = computed(() => Object.fromEntries((orders.value?.data || [])
 const fundPct = (i: any) => i.target_points > 0 ? Math.min(100, Math.floor(i.pledged_points / i.target_points * 100)) : 0
 const fundStatus = (i: any) => deriveDisplayStatus(i, orderByItem.value[i.item_id])
 const pct = computed(() => d.value?.totals?.completion_pct ?? 0)
-const busyClaim = ref('')
-const claimErr = ref('')
+const busy = ref(new Set<string>()) // 進行中的認領 id，每筆獨立
+const claimErr = ref<Record<string, string>>({})
 const nameOf = (c: any) => c.is_anonymous ? t('lists.progress.anon') : c.claimer_name || t('lists.progress.guest')
 // 取消他人認領：先開 sheet 確認並選填原因（原因會隨通知送給捐助者）
 const cancelling = ref<any>(null), cancelReason = ref('')
-function askCancel(c: any) { cancelReason.value = ''; claimErr.value = ''; cancelling.value = c }
+function askCancel(c: any) { cancelReason.value = ''; delete claimErr.value[c.id]; cancelling.value = c }
 async function setStatus(c: any, status: 'delivered' | 'cancelled') {
   // 已送達不可復原（後端不允許退回），先確認
   if (status === 'delivered' && !confirm(t('lists.progress.deliverConfirm', { name: nameOf(c) }))) return
-  busyClaim.value = c.id; claimErr.value = ''
+  busy.value.add(c.id); delete claimErr.value[c.id]
   try {
     await api(`/claims/${c.id}`, { method: 'PATCH', body: { status, reason: status === 'cancelled' ? cancelReason.value.trim() || undefined : undefined } })
-    cancelling.value = null; await load()
-  } catch (e) { claimErr.value = errMsg(e) } finally { busyClaim.value = '' }
+    const row = d.value?.claims?.find((x: any) => x.id === c.id) // 等待中可能已重抓，要找目前的列
+    if (row) row.status = status // 先就地更新再放開按鈕，不等背景重抓
+    if (cancelling.value?.id === c.id) cancelling.value = null
+    load()
+  } catch (e) { claimErr.value[c.id] = errMsg(e) } finally { busy.value.delete(c.id) }
 }
 </script>
 <template>
@@ -103,7 +106,6 @@ async function setStatus(c: any, status: 'delivered' | 'cancelled') {
 
       <p v-if="!d.totals.item_count" class="x-empty">{{ $t('lists.progress.noItems') }}</p>
       <p v-else-if="!locked && !d.totals.qty_claimed && !d.totals.pledged_points" class="x-empty">{{ $t('lists.progress.nobody') }}</p>
-      <p v-if="claimErr && !cancelling" class="c-err" role="alert">{{ claimErr }}</p>
 
       <h2 class="c-h2 x-h">{{ $t('lists.progress.itemsTitle') }}</h2>
       <article v-for="(i, n) in d.items" :key="i.item_id" class="c-card pg-item">
@@ -164,9 +166,10 @@ async function setStatus(c: any, status: 'delivered' | 'cancelled') {
             <CreatorStatusBadge :v="c.status" />
             <CreatorThankYouCard v-if="!locked && (c.can_thank || c.thanked)" :claim-id="c.id" :thanked="c.thanked" />
             <template v-if="c.status === 'reserved' || c.status === 'purchased'">
-              <button class="c-btn" :disabled="busyClaim === c.id" @click="setStatus(c, 'delivered')">{{ $t('lists.progress.markDelivered') }}</button>
-              <button class="c-btn danger" :disabled="busyClaim === c.id" @click="askCancel(c)">{{ $t('lists.progress.cancelClaim') }}</button>
+              <button class="c-btn" :disabled="busy.has(c.id)" @click="setStatus(c, 'delivered')">{{ $t('lists.progress.markDelivered') }}</button>
+              <button class="c-btn danger" :disabled="busy.has(c.id)" @click="askCancel(c)">{{ $t('lists.progress.cancelClaim') }}</button>
             </template>
+            <p v-if="claimErr[c.id] && cancelling?.id !== c.id" class="c-err" role="alert">{{ claimErr[c.id] }}</p>
           </li>
         </ul>
         </template>
@@ -177,15 +180,15 @@ async function setStatus(c: any, status: 'delivered' | 'cancelled') {
       </section>
       <NuxtLink v-if="!d.totals.qty_claimed && !d.totals.pledged_points && !locked" :to="`/lists/${id}/edit`" class="c-btn primary block">{{ $t('lists.progress.shareList') }}</NuxtLink>
     </template>
-    <CreatorSheet :open="!!cancelling" :title="$t('lists.progress.cancelClaim')" :busy="!!busyClaim" @close="cancelling = null">
+    <CreatorSheet :open="!!cancelling" :title="$t('lists.progress.cancelClaim')" :busy="busy.has(cancelling?.id)" @close="cancelling = null">
       <form v-if="cancelling" @submit.prevent="setStatus(cancelling, 'cancelled')">
         <p>{{ $t('lists.progress.cancelConfirm', { name: nameOf(cancelling) }) }}</p>
         <label class="c-field"><span>{{ $t('lists.progress.cancelReason') }}</span>
-          <textarea v-model="cancelReason" name="reason" rows="3" maxlength="200" :disabled="!!busyClaim" /></label>
-        <p v-if="claimErr" class="c-err" role="alert">{{ claimErr }}</p>
+          <textarea v-model="cancelReason" name="reason" rows="3" maxlength="200" :disabled="busy.has(cancelling.id)" /></label>
+        <p v-if="claimErr[cancelling.id]" class="c-err" role="alert">{{ claimErr[cancelling.id] }}</p>
         <div class="c-row">
-          <button type="button" class="c-btn" :disabled="!!busyClaim" @click="cancelling = null">{{ $t('lists.progress.cancelKeep') }}</button>
-          <button class="c-btn danger" :disabled="!!busyClaim">{{ $t('lists.progress.cancelClaim') }}</button>
+          <button type="button" class="c-btn" :disabled="busy.has(cancelling.id)" @click="cancelling = null">{{ $t('lists.progress.cancelKeep') }}</button>
+          <button class="c-btn danger" :disabled="busy.has(cancelling.id)">{{ $t('lists.progress.cancelClaim') }}</button>
         </div>
       </form>
     </CreatorSheet>

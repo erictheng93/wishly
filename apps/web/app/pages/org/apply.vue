@@ -34,7 +34,11 @@ const stepOk = computed(() => (STEPS[step.value - 1] ?? []).every(f => !REQUIRED
 
 // first＝初次載入才決定從第幾步繼續；之後重載（上傳、送出）不動目前步驟
 async function reload(first = false) {
+  const at = ver
   const o = await api(`/orgs/${org.value.id}`)
+  if (at !== ver) return reload(first) // 期間有寫入完成，回應可能是舊的
+  if (o.documents) o.documents = o.documents.filter((d: any) => !gone.has(d.id))
+  if (logoRemoving) o.logo_url = null
   // 有還沒存成功的修改就不蓋掉（下次 blur 會再送）
   for (const f of FIELDS) if (first || (form[f] ?? '').trim() === (org.value[f] ?? '')) form[f] = o[f] ?? ''
   org.value = o
@@ -42,15 +46,23 @@ async function reload(first = false) {
   if (first) step.value = o.verification_status === 'needs_changes' ? 1 : stepOf(o, permits.value, charityOn.value)
 }
 async function loadPermits() { permits.value = await api(`/orgs/${org.value.id}/permits`) }
+// 背景寫入（自動保存、刪文件、Logo）依序送出；不鎖按鈕
+let tail: Promise<unknown> = Promise.resolve(), ver = 0
+function enqueue<T>(fn: () => Promise<T>) {
+  const p = tail.then(fn).finally(() => { ver++ })
+  tail = p.catch(() => {})
+  return p
+}
+async function fail(e: any) {
+  err.value = e?.status === 413 ? t('org.apply.fileBig') : errMsg(e)
+  if (e?.code === 'TAX_ID_TAKEN') { step.value = 1; taxErr.value = err.value }
+  const p = e?.errors?.[0]?.pointer
+  if (e?.code === 'VALIDATION_FAILED' && p) step.value = ptrStep(p)
+  if (e?.code === 'ORG_DRAFT_EXISTS') await init()
+}
 async function run(fn: () => Promise<void>) {
   busy.value = true; err.value = ''
-  try { await fn() } catch (e: any) {
-    err.value = e?.status === 413 ? t('org.apply.fileBig') : errMsg(e)
-    if (e?.code === 'TAX_ID_TAKEN') { step.value = 1; taxErr.value = err.value }
-    const p = e?.errors?.[0]?.pointer
-    if (e?.code === 'VALIDATION_FAILED' && p) step.value = ptrStep(p)
-    if (e?.code === 'ORG_DRAFT_EXISTS') await init()
-  } finally { busy.value = false }
+  try { await fn() } catch (e: any) { await fail(e) } finally { busy.value = false }
 }
 async function init() {
   await fetchMe(true)
@@ -61,40 +73,78 @@ async function init() {
 onMounted(() => run(init).finally(() => { loading.value = false }))
 
 // 欄位 blur 自動保存；尚無草稿時等第 1 步「下一步」才建立
-async function save(f: string) {
-  if (!org.value || !can(f)) return
-  if ((form[f] ?? '').trim() === (org.value[f] ?? '')) return // 沒改就不送（Tab 走過欄位不該打 API，也不該送空字串）
-  const sent = form[f] ?? '' // 等待中新打的字不可記成已儲存
-  await run(async () => { await api(`/orgs/${org.value.id}`, { method: 'PATCH', body: { [f]: sent } }); org.value[f] = sent.trim() })
+let saveErr = ''
+function save(f: string) {
+  if (!org.value || !can(f) || (form[f] ?? '').trim() === (org.value[f] ?? '') && !saving) return // 沒改就不送（Tab 走過欄位不該打 API，也不該送空字串）
+  saving++
+  return enqueue(async () => {
+    if ((form[f] ?? '').trim() === (org.value[f] ?? '')) return
+    const sent = form[f] ?? '' // 等待中新打的字不可記成已儲存
+    if (err.value === saveErr) err.value = ''
+    try { await api(`/orgs/${org.value.id}`, { method: 'PATCH', body: { [f]: sent } }); org.value[f] = sent.trim() } catch (e) { await fail(e); saveErr = err.value }
+  }).finally(() => { saving-- })
+}
+let saving = 0
+// 換步驟 / 送出前：等背景寫入完成，沒存成功的欄位再送一次，仍失敗就停在原地
+async function flushed() {
+  if (!org.value) return true
+  await Promise.all(FIELDS.map(save))
+  await tail
+  const ok = FIELDS.every(f => !can(f) || (form[f] ?? '').trim() === (org.value[f] ?? ''))
+  if (!ok) showErr()
+  return ok
 }
 // Logo（選填）：沿用圖片上傳元件取得 key 後 PATCH；尚無草稿時先暫存，建立草稿後再掛上
-const logoKey = ref<string | null>(null), logoReset = ref(0)
+const logoKey = ref<string | null>(null), logoReset = ref(0), logoErr = ref('')
+let logoSeq = 0, logoRemoving = 0
+async function attachLogo(k: string) {
+  const mine = ++logoSeq
+  logoErr.value = ''
+  try {
+    const r = await enqueue(() => api<any>(`/orgs/${org.value.id}`, { method: 'PATCH', body: { logo_key: k } }))
+    if (mine === logoSeq) { logoKey.value = null; org.value.logo_url = r?.logo_url ?? org.value.logo_url }
+    return true
+  } catch (e) {
+    // 上傳元件仍顯示完成與新預覽：重掛還原，保留 key 供重試
+    if (mine === logoSeq) { logoKey.value = k; logoErr.value = errMsg(e); logoReset.value++ }
+    return false
+  }
+}
 async function setLogo(k: string | null) {
-  if (!k) logoReset.value++
-  if (!org.value) { logoKey.value = k; return }
-  await run(async () => { await api(`/orgs/${org.value.id}`, { method: 'PATCH', body: { logo_key: k } }); await reload() })
+  if (k && org.value) return void await attachLogo(k)
+  const mine = ++logoSeq
+  logoKey.value = k; logoErr.value = ''
+  if (k) return
+  logoReset.value++
+  if (!org.value) return
+  const prev = org.value.logo_url
+  org.value.logo_url = null; logoRemoving++
+  try { await enqueue(() => api(`/orgs/${org.value.id}`, { method: 'PATCH', body: { logo_key: null } })) } catch (e) {
+    if (mine === logoSeq) { org.value.logo_url = prev; logoErr.value = errMsg(e); logoReset.value++ }
+  } finally { logoRemoving-- }
 }
-async function next() {
-  await run(async () => {
-    if (!org.value) {
-      const body = Object.fromEntries(FIELDS.filter(f => form[f]).map(f => [f, form[f]]))
-      org.value = await api('/orgs', { method: 'POST', body })
-      if (logoKey.value) await api(`/orgs/${org.value.id}`, { method: 'PATCH', body: { logo_key: logoKey.value } })
-      await reload()
-    }
-    step.value++
-  })
-}
+const next = () => run(async () => {
+  if (!(await flushed())) return
+  if (!org.value) {
+    const body = Object.fromEntries(FIELDS.filter(f => form[f]).map(f => [f, form[f]]))
+    org.value = await api('/orgs', { method: 'POST', body })
+    await reload()
+  }
+  if (logoKey.value && !(await attachLogo(logoKey.value))) return
+  step.value++
+})
+const next2 = () => run(async () => { if (await flushed()) step.value++ })
 // 錯誤顯示在頁面最上方、按鈕在最下方：步驟 3 設完錯誤後把它捲入視野
 function showErr() {
   nextTick(() => document.querySelector('.ap > [role=alert]')?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }))
 }
 // 第 3 步：登記證與許可沒備齊（或許可檔選了卻沒按新增）就停在這裡，不等送出被後端 422 退回
-function next3() {
+const next3 = () => run(async () => {
+  if (!(await flushed())) return
   const bad = permitStepError(org.value, permits.value, !!permitFile.value, charityOn.value, !!(permit.permit_no || permit.valid_from || permit.valid_to))
   if (bad) { err.value = t(bad); showErr(); return }
   err.value = ''; step.value++
-}
+})
 async function upload(kind: 'registration' | 'permit', file: File | undefined) {
   if (!file) return null
   const bad = docFileError(file)
@@ -108,7 +158,17 @@ const onFile = (kind: 'registration' | 'permit', e: Event) => {
   regName.value = file?.name ?? ''
   run(async () => { await upload(kind, file); await reload() }).finally(() => { input.value = ''; regName.value = '' })
 }
-const delDoc = (id: string) => run(async () => { await api(`/orgs/${org.value.id}/documents/${id}`, { method: 'DELETE' }); await reload() })
+const gone = new Set<string>(), docErr = ref('')
+async function delDoc(id: string) {
+  const at = org.value.documents.findIndex((d: any) => d.id === id)
+  const doc = org.value.documents[at]
+  docErr.value = ''; gone.add(id); org.value.documents.splice(at, 1)
+  nextTick(() => document.querySelector<HTMLElement>('input[aria-labelledby=ap-reg]')?.focus())
+  try { await enqueue(() => api(`/orgs/${org.value.id}/documents/${id}`, { method: 'DELETE' })) } catch (e) {
+    gone.delete(id); docErr.value = errMsg(e)
+    if (!org.value.documents.some((d: any) => d.id === id)) org.value.documents.splice(at, 0, doc)
+  }
+}
 const addPermit = () => run(async () => {
   const file = permitFile.value
   const bad = file && docFileError(file)
@@ -119,7 +179,7 @@ const addPermit = () => run(async () => {
 })
 const canReapply = computed(() => !org.value?.resubmit_after || Date.now() >= Date.parse(org.value.resubmit_after))
 const reapply = () => run(async () => { await api(`/orgs/${org.value.id}`, { method: 'PATCH', body: { legal_name: org.value.legal_name } }); await reload(true) })
-const submit = () => run(async () => { await api(`/orgs/${org.value.id}/submit`, { method: 'POST' }); await reload(); await fetchMe(true) })
+const submit = () => run(async () => { if (!(await flushed())) return; await api(`/orgs/${org.value.id}/submit`, { method: 'POST' }); await reload(); await fetchMe(true) })
 const withdraw = () => run(async () => { await api(`/orgs/${org.value.id}/withdraw`, { method: 'POST' }); await reload(); await fetchMe(true) })
 </script>
 
@@ -148,9 +208,10 @@ const withdraw = () => run(async () => { await api(`/orgs/${org.value.id}/withdr
           <small v-else-if="f === 'tax_id' && taxErr" class="c-err">{{ taxErr }}</small>
         </label>
         <template v-if="i === 0">
-          <CreatorImageUploader v-if="can('logo_key')" :key="logoReset" :model-value="logoKey" purpose="cover" :label="$t('org.apply.logo')" :current-url="org?.logo_url" @update:model-value="setLogo" />
+          <CreatorImageUploader v-if="can('logo_key')" :key="logoReset" :model-value="logoErr ? null : logoKey" purpose="cover" :label="$t('org.apply.logo')" :current-url="org?.logo_url" @update:model-value="setLogo" />
           <div v-else-if="org?.logo_url" class="c-field"><span>{{ $t('org.apply.logo') }}</span><img class="ap-logo" :src="org.logo_url" alt=""></div>
-          <button v-if="can('logo_key') && (org?.logo_url || logoKey)" type="button" class="c-btn" :disabled="busy" @click="setLogo(null)">{{ $t('org.apply.logoRemove') }}</button>
+          <button v-if="can('logo_key') && (org?.logo_url || logoKey)" type="button" class="c-btn" @click="setLogo(null)">{{ $t('org.apply.logoRemove') }}</button>
+          <p v-if="logoErr" class="c-err" role="alert">{{ logoErr }} <button v-if="logoKey" type="button" class="c-btn" @click="attachLogo(logoKey)">{{ $t('lists.common.retry') }}</button></p>
         </template>
       </section>
 
@@ -160,6 +221,7 @@ const withdraw = () => run(async () => { await api(`/orgs/${org.value.id}/withdr
         <h3 id="ap-reg">{{ $t('org.apply.regDoc') }}</h3>
         <ul><li v-for="d in docs('registration')" :key="d.id">{{ d.content_type }} · {{ Math.ceil(d.size_bytes / 1024) }} KB
           <button type="button" class="c-btn" @click="delDoc(d.id)">{{ $t('org.apply.remove') }}</button></li></ul>
+        <p v-if="docErr" class="c-err" role="alert">{{ docErr }}</p>
         <label class="ap-file" :class="{ off: busy }">
           <input type="file" accept="application/pdf,image/jpeg,image/png" aria-labelledby="ap-reg" :disabled="busy" @change="onFile('registration', $event)">
           <span class="ap-file-btn" aria-hidden="true">{{ $t('org.apply.chooseFile') }}</span><span class="ap-file-name" aria-hidden="true">{{ regName || $t('org.apply.noFile') }}</span>
@@ -193,7 +255,7 @@ const withdraw = () => run(async () => { await api(`/orgs/${org.value.id}/withdr
 
       <div class="c-row ap-nav">
         <button v-if="step > 1" type="button" class="c-btn" @click="step--">{{ $t('org.apply.prev') }}</button>
-        <button v-if="step < 4" type="button" class="c-btn primary" :disabled="busy || (step < 3 && !stepOk)" @click="step === 1 ? next() : step === 3 ? next3() : step++">{{ $t('org.apply.next') }}</button>
+        <button v-if="step < 4" type="button" class="c-btn primary" :disabled="busy || (step < 3 && !stepOk)" @click="step === 1 ? next() : step === 3 ? next3() : next2()">{{ $t('org.apply.next') }}</button>
       </div>
     </template>
 

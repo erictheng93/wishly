@@ -107,13 +107,24 @@ async function loadMine() {
   if (!getGuestToken() && !hinted()) return
   try { // 不先檢查 token：登入使用者靠 session cookie 捐助，沒有 guest token
     const r = await api('/guest/me?limit=100')
-    myClaims.value = Object.fromEntries(r.claims.filter((c: any) => c.wishlist.slug === slug && ['reserved', 'purchased', 'delivered'].includes(c.claim.status)).map((c: any) => [c.claim.item_id, { ...c.claim, item_changed_at: c.item_changed_at }]))
+    myClaims.value = Object.fromEntries(r.claims.filter((c: any) => c.wishlist.slug === slug && ['reserved', 'purchased', 'delivered'].includes(c.claim.status)).map((c: any) => [c.claim.item_id, { ...c.claim, item_changed_at: acked.get(c.claim.id) === c.item_changed_at ? null : c.item_changed_at }]))
   } catch { /* 401：token 失效，當作沒有 */ }
 }
-// Q13：建立者改過品項內容的提醒，按「知道了」後隱藏
+// Q13：建立者改過品項內容的提醒，按「知道了」立刻隱藏
+// claim id → 按下時的異動時間：晚到的 /guest/me 不可讓同一則提醒重新出現
+const acked = new Map<string, string>(), ackErr = ref('')
+function setNotice(itemId: string, claimId: string, at: string | null) {
+  const c = myClaims.value[itemId]
+  if (c?.id === claimId) myClaims.value = { ...myClaims.value, [itemId]: { ...c, item_changed_at: at } }
+}
 async function ackChange(id: string) {
-  const c = myClaims.value[id]
-  try { await api(`/claims/${c.id}`, { method: 'PATCH', body: { ack_item_change: true } }); myClaims.value = { ...myClaims.value, [id]: { ...c, item_changed_at: null } } } catch { /* 下次載入仍會顯示 */ }
+  const c = myClaims.value[id], at = c?.item_changed_at
+  if (!at) return
+  const el = document.getElementById(`item-${id}`)
+  if (el?.contains(document.activeElement)) { el.tabIndex = -1; el.focus() } // 按鈕即將消失
+  acked.set(c.id, at); setNotice(id, c.id, null); ackErr.value = ''
+  try { await api(`/claims/${c.id}`, { method: 'PATCH', body: { ack_item_change: true } }) }
+  catch (e: any) { acked.delete(c.id); setNotice(id, c.id, at); ackErr.value = e.detail }
 }
 // 建立者本人 + 驚喜鎖定中 → 軟性遮蔽：看得到數量，不能捐助；捐助者姓名由 API 在鎖定期間就不輸出（GET /me 比對 owner.id）
 const isOwner = ref(false)
@@ -331,6 +342,7 @@ function dismissHint() { setPref('ws_hint_dismissed', '1'); lineHint.value = fal
       <button class="g-link" @click="done = null">{{ $t('guest.slug.backToList') }}</button>
     </div></GuestDialog>
     <div v-if="toast" class="g-banner g-toast" role="status" @click="toast = ''">{{ toast }}</div>
+    <div v-if="ackErr" class="g-banner err g-toast" role="alert" @click="ackErr = ''">{{ ackErr }}</div>
   </main>
 </template>
 

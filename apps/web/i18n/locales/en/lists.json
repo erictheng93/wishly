@@ -4,6 +4,7 @@
       "loading": "Loading…",
       "retry": "Retry",
       "reload": "Reload",
+      "kept": "The latest version is loaded and your input is kept. Saving again will replace the changes made elsewhere with yours.",
       "progress": "Progress",
       "edit": "Edit",
       "close": "Close",

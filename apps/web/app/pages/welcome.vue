@@ -29,9 +29,9 @@ async function saveProfile() {
   } catch (e: any) { err.value = apiErrMsg(e) } finally { busy.value = false }
 }
 
-async function skip() {
-  busy.value = true; err.value = ''
-  try { await finish(true); await navigateTo('/dashboard') } catch (e) { err.value = errMsg(e) } finally { busy.value = false }
+function skip() {
+  finish(true).catch(() => {}) // 失敗時 finish 還原旗標，導覽條重新出現即為回饋
+  return navigateTo('/dashboard')
 }
 async function restart() {
   busy.value = true; err.value = ''
@@ -116,13 +116,11 @@ onMounted(async () => {
       <section v-if="!cur" class="c-card wl-fin">
         <h2 class="c-h2">{{ $t('onboarding.done.title') }}</h2>
         <p class="c-mute">{{ $t('onboarding.done.body') }}</p>
-        <p v-if="err" class="c-err" role="alert">{{ err }}</p>
-        <button type="button" class="c-btn primary" :disabled="busy" @click="skip">{{ $t('onboarding.done.finish') }}</button>
+        <button type="button" class="c-btn primary" @click="skip">{{ $t('onboarding.done.finish') }}</button>
       </section>
       <p v-else class="wl-skip c-mute">{{ $t('onboarding.welcome.skipLead') }}
-        <button type="button" class="c-btn small plain" :disabled="busy" @click="skip">{{ $t('onboarding.welcome.skipBtn') }}</button>
+        <button type="button" class="c-btn small plain" @click="skip">{{ $t('onboarding.welcome.skipBtn') }}</button>
       </p>
-      <p v-if="err && cur && cur !== 'profile'" class="c-err" role="alert">{{ err }}</p>
     </template>
   </main>
 </template>

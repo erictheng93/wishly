@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import '~/assets/creator-pages.css'
 import { optimisticSet } from '~/utils/optimistic'
+import { applyMe } from '~/utils/applyMe'
 definePageMeta({ middleware: 'auth' })
 const { t, locale, locales } = useI18n()
 useHead({ title: () => t('settings.title') })
@@ -79,7 +80,7 @@ async function verifyLinkEmail() {
   if (identityBusy.value || linkCode.value.length !== 6) return
   identityBusy.value = true; identityErr.value = identityMsg.value = ''
   try {
-    applyUser(await api('/me/identities/email/verify', { method: 'POST', body: { email: sentEmail.value, code: linkCode.value } }))
+    applyMe(user, await api('/me/identities/email/verify', { method: 'POST', body: { email: sentEmail.value, code: linkCode.value } }))
     sentEmail.value = ''; linkCode.value = ''; cooldown.value = 0; clearInterval(linkTimer)
     identityMsg.value = t('settings.login.emailLinkedMsg')
   } catch (e: any) {
@@ -92,7 +93,7 @@ async function unlinkIdentity() {
   if (identityBusy.value) return
   identityBusy.value = true; identityErr.value = identityMsg.value = ''
   try {
-    applyUser(await api(`/me/identities/${removingProvider.value}`, { method: 'DELETE' }))
+    applyMe(user, await api(`/me/identities/${removingProvider.value}`, { method: 'DELETE' }))
     identityMsg.value = t('settings.login.unlinkedMsg', { label: removingLabel.value })
     removingProvider.value = ''; linkEmail.value = user.value.email ?? ''
   } catch (e: any) {
@@ -122,14 +123,23 @@ async function loadActivity(more = false) {
 async function loadSessions() {
   try { sessions.value = (await api('/me/sessions')).data } catch (e) { sessErr.value = errMsg(e) }
 }
-const blocks = ref<any[]>([]), blkBusy = ref(false), blkErr = ref('')
+const blocks = ref<any[]>([]), blkErr = ref('')
 async function loadBlocks() {
   try { blocks.value = (await api('/me/blocks')).users } catch (e) { blkErr.value = errMsg(e) }
 }
-async function unblock(id: string) {
-  if (blkBusy.value) return
-  blkBusy.value = true; blkErr.value = ''
-  try { await api(`/users/${id}/block`, { method: 'DELETE' }); await loadBlocks() } catch (e) { blkErr.value = errMsg(e) } finally { blkBusy.value = false }
+async function unblock(id: string, e?: Event) {
+  const i = blocks.value.findIndex(b => b.id === id)
+  if (i < 0) return
+  blkErr.value = ''
+  // 列移除後焦點移到相鄰列的按鈕（沒有就回區塊標題），不掉到 body
+  const btn = e?.currentTarget as HTMLElement | undefined, li = btn?.closest('li')
+  const next = btn && document.activeElement === btn ? (li?.nextElementSibling ?? li?.previousElementSibling)?.querySelector('button') ?? document.getElementById('blocks-title') : null
+  const [row] = blocks.value.splice(i, 1)
+  nextTick(() => next?.focus())
+  try { await api(`/users/${id}/block`, { method: 'DELETE' }) } catch (e) {
+    if (!blocks.value.some(b => b.id === id)) blocks.value.splice(Math.min(i, blocks.value.length), 0, row)
+    blkErr.value = errMsg(e)
+  }
 }
 async function revokeSession(id?: string) {
   if (sessBusy.value) return
@@ -152,15 +162,11 @@ async function changePassword() {
   } catch (e) { pwErr.value = errMsg(e) } finally { pwBusy.value = false }
 }
 
-// 通知偏好與語言由樂觀開關自己維護，其他 PATCH 回傳的整份 user 可能較舊，不可蓋掉
-function applyUser(r: any) {
-  user.value = { ...r, notification_prefs: user.value?.notification_prefs ?? r.notification_prefs, locale: user.value?.locale ?? r.locale }
-}
 const nameBusy = ref(false)
 async function saveName() {
   if (nameBusy.value) return
   nameBusy.value = true; msg.value = err.value = ''
-  try { applyUser(await api('/me', { method: 'PATCH', body: { display_name: name.value.trim() } })); msg.value = t('settings.saved') }
+  try { applyMe(user, await api('/me', { method: 'PATCH', body: { display_name: name.value.trim() } })); msg.value = t('settings.saved') }
   catch (e) { err.value = errMsg(e) } finally { nameBusy.value = false }
 }
 const nErr = ref('')
@@ -189,7 +195,7 @@ async function saveSocial() {
   if (birthday === undefined) { hErr.value = t('settings.social.birthdayErr'); return }
   socialBusy.value = true
   try {
-    applyUser(await api('/me', { method: 'PATCH', body: {
+    applyMe(user, await api('/me', { method: 'PATCH', body: {
       handle: handle.value || null, default_claim_visibility: dcv.value,
       birthday, birthday_visibility: bVis.value } }))
     ;[bMonth.value = '', bDay.value = ''] = user.value.birthday?.split('-') ?? [] // 日被夾到月底時同步顯示
@@ -308,12 +314,12 @@ async function remove() {
         <p v-if="actErr" class="c-err" role="alert">{{ actErr }}</p>
       </section>
       <section class="c-card" aria-labelledby="blocks-title">
-        <h2 id="blocks-title" class="c-h2">{{ $t('settings.blocks.title') }}</h2>
+        <h2 id="blocks-title" class="c-h2" tabindex="-1">{{ $t('settings.blocks.title') }}</h2>
         <p class="c-mute">{{ $t('settings.blocks.hint') }}</p>
         <ul class="identity-list">
           <li v-for="b in blocks" :key="b.id" class="c-row">
             <NuxtLink class="c-grow" :to="profilePath(b)">{{ b.display_name }}</NuxtLink>
-            <button type="button" class="c-btn" :disabled="blkBusy" @click="unblock(b.id)">{{ $t('settings.blocks.unblock') }}</button>
+            <button type="button" class="c-btn" @click="unblock(b.id, $event)">{{ $t('settings.blocks.unblock') }}</button>
           </li>
         </ul>
         <p v-if="!blocks.length && !blkErr" class="c-mute">{{ $t('settings.blocks.empty') }}</p>

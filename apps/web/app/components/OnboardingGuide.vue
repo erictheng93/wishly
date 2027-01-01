@@ -3,7 +3,7 @@
 const route = useRoute()
 const { user, fetchMe } = useAuth()
 const { state, active, refresh, ensure, finish } = useOnboarding()
-const busy = ref(false)
+const err = ref('')
 const hidden = computed(() => route.path === '/welcome' || route.path.startsWith('/admin'))
 const cur = computed(() => state.value?.current ?? null)
 const total = TOUR_STEPS.length
@@ -11,8 +11,8 @@ const n = computed(() => cur.value ? TOUR_STEPS.indexOf(cur.value) + 1 : total)
 const here = computed(() => onTourPage(cur.value, stripLocale(route.path), state.value?.wishlist_id))
 const target = computed(() => tourTarget(cur.value, state.value?.wishlist_id))
 async function close() {
-  busy.value = true
-  try { await finish(true) } catch {} finally { busy.value = false }
+  err.value = ''
+  try { await finish(true) } catch (e) { err.value = errMsg(e) }
 }
 // 訪客頁（SSR）不一定抓過 /me：有「可能已登入」旗標才抓，免得每位訪客都打一次 API
 onMounted(async () => { if (!user.value && useAuthHint().value) await fetchMe(); ensure() })
@@ -33,11 +33,12 @@ watch(() => user.value?.id, () => refresh()) // 換帳號才重抓；換頁不�
       <strong class="tour-title">{{ $t('onboarding.done.title') }}</strong>
       <p class="tour-text">{{ $t('onboarding.done.body') }}</p>
     </template>
+    <p v-if="err" class="c-err" role="alert">{{ err }}</p>
     <div class="tour-act">
       <NuxtLink v-if="cur && !here" :to="localizedPath(target, $i18n.locale)" class="c-btn small primary">{{ $t(`onboarding.steps.${cur}.cta`) }}</NuxtLink>
-      <button v-if="!cur" type="button" class="c-btn small primary" :disabled="busy" @click="close">{{ $t('onboarding.done.finish') }}</button>
+      <button v-if="!cur" type="button" class="c-btn small primary" @click="close">{{ $t('onboarding.done.finish') }}</button>
       <NuxtLink to="/welcome" class="c-btn small">{{ $t('onboarding.guide.overview') }}</NuxtLink>
-      <button v-if="cur" type="button" class="c-btn small plain tour-skip" :disabled="busy" @click="close">{{ $t('onboarding.skip') }}</button>
+      <button v-if="cur" type="button" class="c-btn small plain tour-skip" @click="close">{{ $t('onboarding.skip') }}</button>
     </div>
   </aside>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { applyMe } from '~/utils/applyMe'
 // 個人頁外觀：封面、自我介紹、外部連結（上下移動排序，整組覆寫）
 const MAX_LINKS = 10
 const { api } = useApi()
@@ -25,7 +26,7 @@ async function save() {
   if (busy.value || uploading.value) return
   busy.value = true; err.value = msg.value = ''; linkErrs.value = {}
   try {
-    user.value = await api('/me', { method: 'PATCH', body: { bio: bio.value.trim() || null, cover_preset: preset.value, cover_image_key: imageKey.value } })
+    applyMe(user, await api('/me', { method: 'PATCH', body: { bio: bio.value.trim() || null, cover_preset: preset.value, cover_image_key: imageKey.value } }))
     if (linksLoaded.value) await api('/me/links', { method: 'PUT', body: { links: links.value.map(l => ({ title: l.title.trim(), url: l.url.trim(), hidden: l.hidden })) } })
     msg.value = t('settings.saved')
   } catch (e: any) {

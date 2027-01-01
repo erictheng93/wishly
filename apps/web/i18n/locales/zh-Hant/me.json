@@ -275,6 +275,8 @@
       "revoke": "撤銷",
       "gen": "產生邀請連結",
       "revokeExisting": "撤銷既有邀請",
+      "reqGone": "這筆好友邀請已不存在。",
+      "revoked": "已撤銷邀請連結。",
       "incoming": "收到的邀請",
       "accept": "接受",
       "decline": "婉拒",

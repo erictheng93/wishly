@@ -18,7 +18,7 @@ beforeEach(() => {
   route.query = {}
   for (const [k, v] of Object.entries({
     computed, onBeforeUnmount, onMounted, ref, watch, definePageMeta: () => {}, useHead: () => {}, useSeoMeta: () => {}, useRoute: () => route, useRouter: () => ({ replace: () => {} }),
-    useApi: () => ({ api }), useInbox: () => ({ unread: ref(0), version: ref(0) }), errMsg: (e: any) => e.message, intlLocale: () => 'zh-TW',
+    useApi: () => ({ api }), useInbox: () => ({ unread: ref(0), version: ref(0), items: ref([]), fresh: (get: () => Promise<unknown>, live: () => boolean) => get().then(r => live() ? r : undefined) }), errMsg: (e: any) => e.message, intlLocale: () => 'zh-TW',
   })) vi.stubGlobal(k, v)
 })
 afterEach(() => { mounted?.unmount(); mounted = undefined; vi.unstubAllGlobals(); vi.useRealTimers(); api.mockReset() })

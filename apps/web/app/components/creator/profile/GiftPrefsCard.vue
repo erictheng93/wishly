@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { applyMe } from '~/utils/applyMe'
 import { MAX_INTERESTS } from '~/utils/interests'
 // 送禮偏好（喜歡 / 不想收到）與興趣標籤，各自可設定誰看得到
 const MAX = 20
@@ -26,7 +27,7 @@ async function save() {
   if (busy.value) return
   busy.value = true; err.value = msg.value = ''
   try {
-    user.value = await api('/me', { method: 'PATCH', body: { gift_likes: lists.gift_likes, gift_dislikes: lists.gift_dislikes, gift_prefs_vis: prefsVis.value, interests: picked.value, interests_vis: interestsVis.value } })
+    applyMe(user, await api('/me', { method: 'PATCH', body: { gift_likes: lists.gift_likes, gift_dislikes: lists.gift_dislikes, gift_prefs_vis: prefsVis.value, interests: picked.value, interests_vis: interestsVis.value } }))
     msg.value = t('settings.saved')
   } catch (e: any) { err.value = apiErrMsg(e) } finally { busy.value = false }
 }

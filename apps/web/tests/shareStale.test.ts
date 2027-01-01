@@ -20,6 +20,51 @@ it('overlayLive：未過期的即時資料蓋過舊副本、刪除的不復活�
   expect(seen.size).toBe(0)
 })
 
+it('分享頁：「知道了」立刻隱藏、晚到的 loadMine 不讓它回來、失敗放回並顯示錯誤', async () => {
+  const mine = { claims: [{ claim: { id: 'c1', item_id: 'q', status: 'reserved', qty: 1 }, wishlist: { slug: 's' }, item_changed_at: 'T1' }] }
+  const late = deferred(), none = () => {}
+  let reject!: (e: unknown) => void, gets = 0, patches = 0
+  const api = vi.fn((_: string, o?: any) => {
+    if (o) { patches++; return new Promise((_, r) => { reject = r }) }
+    return gets++ ? late.promise : Promise.resolve(mine)
+  })
+  const list = { slug: 's', title: 'T', visibility: 'public', completion: {}, items: [{ id: 'q', funding_mode: 'quantity' }] }
+  for (const [k, v] of Object.entries({
+    computed, nextTick, onBeforeUnmount, onMounted, ref, watch,
+    useRoute: () => ({ params: { slug: 's' }, query: {}, fullPath: '/s/s' }), useRuntimeConfig: () => ({ public: { apiBase: '', siteUrl: '' } }),
+    useGuest: () => ({ api }), useApi: () => ({ api: vi.fn() }), useAuth: () => ({ user: ref(null) }),
+    useFetch: async () => ({ data: ref(list), error: ref(null), refresh: none }),
+    useHead: none, useSeoMeta: none, useRequestURL: () => new URL('http://x'), ldScript: none, listLd: none, ownItems: () => [], INDEX_MIN_ITEMS: 0,
+    noteUnavailable: none, isRestricted: () => false, needsCredsFetch: () => false, deriveDisplayStatus, createLiveRefresh: () => ({ start: none, stop: none }),
+    useAuthHint: () => ref(true), nativeHeaders: () => ({}), getGuestToken: () => null, getPref: () => '1', isLineBrowser: () => false,
+    rememberVia: none, currentVia: none, $fetch: async () => ({ id: 'me' }), loginUrl: () => '/login', trackIfAnonymous: none,
+    usePwaContext: () => ({ context: ref(null) }), useOnboarding: () => ({ refresh: none }),
+  })) vi.stubGlobal(k, v)
+  let sheet: any
+  const blank = { render: () => null }
+  const stubs = {
+    ...Object.fromEntries(['GuestTop', 'NuxtLink', 'UiIcon', 'GuestDialog', 'GuestSupportCard', 'GuestReportSheet', 'GuestInstallHint', 'GuestFundSheet'].map(n => [n, blank])),
+    GuestItemCard: defineComponent({ props: ['item', 'mine'], emits: ['ack', 'claim'], setup: (p, { emit }) => () => h('li', [
+      p.mine?.item_changed_at ? h('button', { class: 'ack', onClick: () => emit('ack') }) : null,
+      h('button', { class: 'claim', onClick: () => emit('claim') }),
+    ]) }),
+    GuestClaimSheet: defineComponent({ emits: ['switch-edit'], setup: (_, { emit }) => { sheet = emit; return () => null } }),
+  }
+  mounted = mount({ render: () => h(Suspense, null, { default: () => h(Share) }) }, {}, stubs, { coverSrc: () => '', liveLabel: String, fmtPts: String, fmtTime: String })
+  await settle()
+  const ack = () => mounted!.el.querySelector<HTMLButtonElement>('.ack')
+  mounted.el.querySelector<HTMLButtonElement>('.claim')!.click(); await settle()
+  sheet('switch-edit') // 觸發一次較晚回來的 loadMine
+  ack()!.click(); await settle()
+  expect(ack()).toBeNull()
+  late.resolve(mine); await settle()
+  expect(ack()).toBeNull()
+  expect(patches).toBe(1)
+  reject({ detail: 'boom' }); await settle()
+  expect(ack()).not.toBeNull()
+  expect(mounted.el.querySelector('[role=alert]')!.textContent).toBe('boom')
+})
+
 it('分享頁：舊副本不蓋掉即時數字、較舊的帶憑證回應丟棄、sheet 取即時資料、達標即時顯示', async () => {
   const qty = (claimed: number) => ({ id: 'q', title: 'Q', funding_mode: 'quantity', qty_needed: 5, qty_claimed: claimed, qty_remaining: 5 - claimed })
   const fund = (pledged: number) => ({ id: 'f', title: 'F', funding_mode: 'crowdfund', target_points: 100, pledged_points: pledged, funding_status: 'open', display_status: 'open' })

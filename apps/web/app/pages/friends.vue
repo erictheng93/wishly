@@ -4,7 +4,7 @@ definePageMeta({ middleware: 'auth' })
 const { t } = useI18n()
 useHead({ title: () => t('common.friends') })
 const { api } = useApi()
-const { count: reqCount } = useFriendRequests()
+const { count: reqCount, set: setReqCount } = useFriendRequests()
 const data = ref<any>({ friends: [], incoming: [], outgoing: [] })
 const loading = ref(true), err = ref(''), msg = ref('')
 const invite = ref<any>(null), copied = ref(false)
@@ -12,8 +12,16 @@ const unfriend = ref<any>(null), ufBusy = ref(false), ufErr = ref('')
 const feed = ref<any>(null), feedErr = ref('')
 
 const msgOf = (e: any) => apiErrMsg(e)
-async function load() {
-  try { data.value = await api('/friends'); reqCount.value = data.value.incoming.length } catch (e) { err.value = msgOf(e) } finally { loading.value = false }
+// ver：每次 GET 與寫入的開始 / 結束都遞增；回應期間有變動或仍有寫入中就丟棄（最後一個寫入完成時會再抓）
+let ver = 0, writing = 0
+const busy = ref(new Set<string>()) // 進行中的對象（user id）
+async function load(quiet = false) {
+  const v = ++ver
+  try {
+    const d = await api('/friends')
+    if (v !== ver || writing) return
+    data.value = d; setReqCount(d.incoming.length)
+  } catch (e) { if (!quiet) err.value = msgOf(e) } finally { loading.value = false }
 }
 // 動態讀取失敗不影響好友管理
 async function loadFeed() {
@@ -23,17 +31,19 @@ async function loadFeed() {
 const cf = useCloseFriends()
 onMounted(() => { load(); loadFeed(); cf.load().catch(() => {}) })
 async function flipClose(id: string) { err.value = ''; try { await cf.toggle(id, !cf.ids.value.has(id)) } catch (e) { err.value = msgOf(e) } }
-// 動作後重新載入清單；失敗顯示錯誤
-async function act(f: () => Promise<any>) {
-  err.value = msg.value = ''
-  try { await f(); await load() } catch (e) { err.value = msgOf(e) }
-}
 // 即時搜尋（typeahead）：停止輸入 300ms 後才查全站（debounce）；同一字串不重查；seq 丟棄過期回應。
 // 排序（自己 → 好友 → 共同好友 → 陌生人）與模糊比對都在後端 GET /friends/search。
 // 好友申請只對搜尋結果中的使用者以 id 送出，不會拿輸入的文字盲目送申請。
 type Hit = { id: string, display_name: string, handle: string | null, avatar_url: string | null, relation: 'self' | 'friend' | 'outgoing' | 'incoming' | 'none', mutual: number }
 const SEARCH_DEBOUNCE_MS = 300
-const q = ref(''), hits = ref<Hit[] | null>(null), searching = ref(false), rowBusy = ref(''), active = ref(-1)
+const q = ref(''), hits = ref<Hit[] | null>(null), searching = ref(false), active = ref(-1)
+// 本頁改過的關係：寫入期間或之前發出的搜尋回應可能是舊的，用這裡的值蓋過
+const rels = new Map<string, { rel: Hit['relation'], at: number }>()
+function setRel(id: string, rel: Hit['relation']) {
+  rels.set(id, { rel, at: ++ver })
+  const h = hits.value?.find(u => u.id === id)
+  if (h) h.relation = rel
+}
 let seq = 0, lastKey = '', timer: ReturnType<typeof setTimeout> | undefined
 const normKey = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase()
 watch(q, (v) => {
@@ -43,7 +53,13 @@ watch(q, (v) => {
   if (!key) { hits.value = null; searching.value = false; return }
   searching.value = true
   timer = setTimeout(async () => {
-    try { const r = await api('/friends/search', { query: { q: key } }); if (my === seq) { hits.value = r.users; err.value = '' } }
+    const since = ver
+    try {
+      const r = await api('/friends/search', { query: { q: key } })
+      if (my !== seq) return
+      for (const u of r.users) { const o = rels.get(u.id); if (o && (o.at > since || busy.value.has(u.id))) u.relation = o.rel }
+      hits.value = r.users; err.value = ''
+    }
     catch (e) { if (my === seq) { hits.value = null; lastKey = ''; err.value = msgOf(e) } }
     finally { if (my === seq) searching.value = false }
   }, SEARCH_DEBOUNCE_MS)
@@ -74,37 +90,107 @@ function onKey(e: KeyboardEvent) {
     document.getElementById(`fr-hit-${active.value}`)?.scrollIntoView({ block: 'nearest' })
   } else if (e.key === 'Enter') {
     const u = list[active.value]
-    if (!u || searching.value || rowBusy.value) return
+    if (!u || searching.value || busy.value.has(u.id)) return
     e.preventDefault()
     if (u.relation === 'none') addHit(u)
     else if (u.relation === 'incoming') acceptHit(u)
     else navigateTo(profilePath(u))
   }
 }
-async function addHit(u: Hit) {
-  rowBusy.value = u.id; err.value = ''
-  try {
+// 樂觀寫入：apply 立刻改畫面並回傳還原函式；不論成敗都在背景安靜重抓
+async function mutate(id: string, apply: () => () => void, send: () => Promise<any>) {
+  if (busy.value.has(id)) return false
+  busy.value.add(id); writing++; ver++; err.value = msg.value = ''
+  const undo = apply()
+  try { await send(); return true }
+  catch (e) { undo(); err.value = msgOf(e); return false }
+  finally { busy.value.delete(id); ver++; if (!--writing) load(true) }
+}
+// 從申請清單拿掉一列，回傳插回原位的函式
+function take(list: 'incoming' | 'outgoing', id: string) {
+  const i = data.value[list].findIndex((x: any) => x.id === id)
+  if (i < 0) return null
+  const [row] = data.value[list].splice(i, 1)
+  return () => {
+    const l = data.value[list]
+    if (!l.some((x: any) => x.id === id)) l.splice(Math.min(i, l.length), 0, row)
+  }
+}
+// 按下的按鈕即將消失或停用：焦點移到同區下一列的按鈕，沒有就回搜尋框
+function keepFocus(e?: Event) {
+  const btn = e?.currentTarget as HTMLElement | undefined
+  if (!btn || document.activeElement !== btn) return
+  const row = btn.closest('.c-row')
+  const next = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector('button')
+  ;(next ?? document.querySelector<HTMLElement>('[role=combobox]'))?.focus()
+}
+async function addHit(u: Hit, e?: Event) {
+  keepFocus(e)
+  let friends = false
+  const ok = await mutate(u.id, () => { setRel(u.id, 'outgoing'); return () => setRel(u.id, 'none') }, async () => {
     const r = await api('/friends/requests', { method: 'POST', body: { to: u.id } })
-    u.relation = r?.status === 'friends' ? 'friend' : 'outgoing'
-    await load(); if (u.relation === 'friend') loadFeed()
-  } catch (e) { err.value = msgOf(e) } finally { rowBusy.value = '' }
+    friends = r?.status === 'friends'
+    if (friends) setRel(u.id, 'friend')
+  })
+  if (ok && friends) loadFeed()
 }
-async function acceptHit(u: Hit) {
-  const r = data.value.incoming.find((x: any) => x.user.id === u.id)
-  if (!r) return
-  rowBusy.value = u.id
-  await accept(r); rowBusy.value = ''
-  if (!err.value) u.relation = 'friend'
+async function acceptHit(u: Hit, e?: Event) {
+  if (busy.value.has(u.id)) return
+  keepFocus(e)
+  let r = data.value.incoming.find((x: any) => x.user.id === u.id)
+  if (!r) {
+    busy.value.add(u.id); err.value = ''
+    try { r = (await api('/friends')).incoming.find((x: any) => x.user.id === u.id); if (!r) err.value = t('me.friends.reqGone') }
+    catch (e) { err.value = msgOf(e) } finally { busy.value.delete(u.id) }
+    if (!r) return
+  }
+  await accept(r)
 }
-const accept = (r: any) => act(async () => { await api(`/friends/requests/${r.id}/accept`, { method: 'POST' }); loadFeed() })
-const dropReq = (r: any) => act(() => api(`/friends/requests/${r.id}`, { method: 'DELETE' }))
+async function accept(r: any, e?: Event) {
+  keepFocus(e)
+  const ok = await mutate(r.user.id, () => {
+    const back = take('incoming', r.id)
+    if (back) setReqCount(reqCount.value - 1)
+    const added = !data.value.friends.some((f: any) => f.id === r.user.id)
+    if (added) data.value.friends.push(r.user)
+    setRel(r.user.id, 'friend')
+    return () => {
+      if (back) { back(); setReqCount(reqCount.value + 1) }
+      if (added) data.value.friends = data.value.friends.filter((f: any) => f.id !== r.user.id)
+      setRel(r.user.id, 'incoming')
+    }
+  }, () => api(`/friends/requests/${r.id}/accept`, { method: 'POST' }))
+  if (ok) loadFeed()
+}
+// 拒絕（incoming）與取消（outgoing）共用
+function dropReq(r: any, e?: Event) {
+  keepFocus(e)
+  const list = data.value.incoming.some((x: any) => x.id === r.id) ? 'incoming' : 'outgoing'
+  return mutate(r.user.id, () => {
+    const back = take(list, r.id)
+    if (back && list === 'incoming') setReqCount(reqCount.value - 1)
+    setRel(r.user.id, 'none')
+    return () => {
+      back?.(); if (back && list === 'incoming') setReqCount(reqCount.value + 1)
+      setRel(r.user.id, list)
+    }
+  }, () => api(`/friends/requests/${r.id}`, { method: 'DELETE' }))
+}
 async function doUnfriend() {
   ufBusy.value = true; ufErr.value = ''
-  try { await api(`/friends/${unfriend.value.id}`, { method: 'DELETE' }); unfriend.value = null; await load(); loadFeed() }
+  const id = unfriend.value.id
+  try { await api(`/friends/${id}`, { method: 'DELETE' }); setRel(id, 'none'); unfriend.value = null; await load(true); loadFeed() }
   catch (e) { ufErr.value = msgOf(e) } finally { ufBusy.value = false }
 }
-const makeInvite = () => act(async () => { invite.value = await api('/friends/invites', { method: 'POST' }); copied.value = false })
-const revoke = () => act(async () => { await api('/friends/invites', { method: 'DELETE' }); invite.value = null })
+// 邀請連結不做樂觀更新；進行中停用，避免連點撤銷掉剛產生的連結
+const invBusy = ref(false)
+async function inviteOp(f: () => Promise<void>) {
+  if (invBusy.value) return
+  invBusy.value = true; err.value = msg.value = ''
+  try { await f() } catch (e) { err.value = msgOf(e) } finally { invBusy.value = false }
+}
+const makeInvite = () => inviteOp(async () => { invite.value = await api('/friends/invites', { method: 'POST' }); copied.value = false })
+const revoke = () => inviteOp(async () => { await api('/friends/invites', { method: 'DELETE' }); invite.value = null; msg.value = t('me.friends.revoked') })
 async function copy() {
   try { await copyText(invite.value.url); copied.value = true } catch { err.value = t('me.friends.copyFail') }
 }
@@ -131,8 +217,8 @@ const price = (n: number) => `NT$ ${n.toLocaleString('en-US')}`
           <h2 class="c-h2">{{ $t('me.friends.incoming') }}</h2>
           <div v-for="r in data.incoming" :key="r.id" class="c-row wrap c-mb">
             <span class="c-grow"><NuxtLink :to="profilePath(r.user)"><strong>{{ r.user.display_name }}</strong></NuxtLink><small v-if="r.user.handle" class="c-mute"> @{{ r.user.handle }}</small></span>
-            <button class="c-btn primary" @click="accept(r)">{{ $t('me.friends.accept') }}</button>
-            <button class="c-btn" @click="dropReq(r)">{{ $t('me.friends.decline') }}</button>
+            <button class="c-btn primary" @click="accept(r, $event)">{{ $t('me.friends.accept') }}</button>
+            <button class="c-btn" @click="dropReq(r, $event)">{{ $t('me.friends.decline') }}</button>
           </div>
         </section>
         <section v-if="feed" class="c-card" :class="{ 'fr-no-friends': !data.friends.length }">
@@ -214,8 +300,8 @@ const price = (n: number) => `NT$ ${n.toLocaleString('en-US')}`
                 <small v-if="u.handle" class="c-mute"> @{{ u.handle }}</small>
                 <span v-if="relText(u)" class="c-mute fr-hit-s">{{ relText(u) }}</span>
               </span>
-              <button v-if="u.relation === 'none'" class="c-btn primary" :disabled="rowBusy === u.id" :aria-label="`${$t('me.friends.add')} ${u.display_name}`" @click="addHit(u)">{{ $t('me.friends.add') }}</button>
-              <button v-else-if="u.relation === 'incoming'" class="c-btn primary" :disabled="rowBusy === u.id" @click="acceptHit(u)">{{ $t('me.friends.accept') }}</button>
+              <button v-if="u.relation === 'none'" class="c-btn primary" :disabled="busy.has(u.id)" :aria-label="`${$t('me.friends.add')} ${u.display_name}`" @click="addHit(u, $event)">{{ $t('me.friends.add') }}</button>
+              <button v-else-if="u.relation === 'incoming'" class="c-btn primary" :disabled="busy.has(u.id)" @click="acceptHit(u, $event)">{{ $t('me.friends.accept') }}</button>
               <button v-else-if="u.relation === 'outgoing'" class="c-btn" disabled>{{ $t('me.friends.requested') }}</button>
             </li>
           </ul>
@@ -230,21 +316,22 @@ const price = (n: number) => `NT$ ${n.toLocaleString('en-US')}`
             <CreatorQr :text="invite.url" />
             <div class="c-row wrap c-mt">
               <button class="c-btn" @click="copy">{{ copied ? $t('me.friends.copied') : $t('me.friends.copy') }}</button>
-              <button class="c-btn" @click="makeInvite">{{ $t('me.friends.regen') }}</button>
-              <button class="c-btn danger" @click="revoke">{{ $t('me.friends.revoke') }}</button>
+              <button class="c-btn" :disabled="invBusy" @click="makeInvite">{{ $t('me.friends.regen') }}</button>
+              <button class="c-btn danger" :disabled="invBusy" @click="revoke">{{ $t('me.friends.revoke') }}</button>
             </div>
           </template>
           <template v-else>
-            <button class="c-btn primary" @click="makeInvite">{{ $t('me.friends.gen') }}</button>
-            <button class="c-btn danger" @click="revoke">{{ $t('me.friends.revokeExisting') }}</button>
+            <button class="c-btn primary" :disabled="invBusy" @click="makeInvite">{{ $t('me.friends.gen') }}</button>
+            <button class="c-btn danger" :disabled="invBusy" @click="revoke">{{ $t('me.friends.revokeExisting') }}</button>
           </template>
+          <p v-if="msg" class="c-ok" role="status">{{ msg }}</p>
         </section>
 
         <section v-if="data.outgoing.length" class="c-card">
           <h2 class="c-h2">{{ $t('me.friends.outgoing') }}</h2>
           <div v-for="r in data.outgoing" :key="r.id" class="c-row wrap c-mb">
             <span class="c-grow"><NuxtLink :to="profilePath(r.user)"><strong>{{ r.user.display_name }}</strong></NuxtLink><small v-if="r.user.handle" class="c-mute"> @{{ r.user.handle }}</small></span>
-            <button class="c-btn" @click="dropReq(r)">{{ $t('me.friends.cancelInvite') }}</button>
+            <button class="c-btn" @click="dropReq(r, $event)">{{ $t('me.friends.cancelInvite') }}</button>
           </div>
         </section>
 
