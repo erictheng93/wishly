@@ -16,8 +16,11 @@ test('建立者改數量：捐助者看到提醒、按知道了後消失，並�
   const card = page.locator('.g-item', { hasText: '安撫奶嘴' })
   const notice = card.locator('.js-item-changed')
   await expect(notice).toContainText('修改了這個品項，請再確認數量與規格')
+  // 提醒會在回應前就消失（樂觀更新），重新整理前要等寫入完成
+  const acked = page.waitForResponse(res => res.request().method() === 'PATCH' && res.url().includes('/claims/'))
   await notice.getByRole('button', { name: '知道了' }).click()
   await expect(notice).toHaveCount(0)
+  expect((await acked).ok()).toBe(true)
   await page.reload()
   await expect(page.locator('.g-item', { hasText: '安撫奶嘴' })).toBeVisible()
   await expect(page.locator('.g-item', { hasText: '安撫奶嘴' }).locator('.js-item-changed')).toHaveCount(0)

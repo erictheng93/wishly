@@ -71,8 +71,10 @@ test('好友：邀請連結 + QR → 未登入開連結帶 redirect → 登入�
     await pa.goto('/dashboard'); await hydrated(pa)
     await expect(pa.getByRole('img', { name: '1 則好友申請' }).first()).toBeVisible() // 徽章：不開 /friends 就看得到
     await pa.goto('/friends')
+    const accepted = pa.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/accept')) // 樂觀更新：C 重新整理前要等寫入完成
     await pa.locator('.c-row', { hasText: c.name }).getByRole('button', { name: '接受' }).click()
     await expect(pa.getByRole('heading', { name: '我的好友（2）' })).toBeVisible()
+    expect((await accepted).ok()).toBe(true)
     await pc.reload(); await expect(pc.locator('.c-badge', { hasText: '好友' })).toBeVisible()
   })
   await closeAll([a, b, c])

@@ -11,8 +11,10 @@ const ACTION = computed<Record<string, string>>(() => ({ placed: t('admin.orders
 const actLabel = computed(() => (act.value ? ACTION.value[act.value.to] ?? '' : ''))
 
 let loadSeq = 0 // 較慢回來的舊請求不可蓋掉目前篩選的列表
+let lastMore = false
 async function load(more = false) {
   const seq = ++loadSeq
+  lastMore = more
   loading.value = true; err.value = ''
   addressGeneration++; addresses.value = {}; addressBusy.value = {}; addressErrors.value = {}
   try {
@@ -56,7 +58,11 @@ async function submit() {
   try {
     const r = await api(`/admin/orders/${row.id}`, { method: 'PATCH', body: p.body })
     msg.value = t('admin.orders.updated', { title: row.item?.title, status: label(ORDER_STATUS, r.status) }) + (r.refunded_points ? t('admin.orders.refundedSuffix', { points: fmtPts(r.refunded_points) }) : '')
-    act.value = null; await load()
+    act.value = null
+    // 回應沒有各階段時間，以 updated_at 代入
+    const cur = rows.value.find(o => o.id === row.id)
+    if (cur) Object.assign(cur, r, ['placed', 'shipped', 'delivered'].includes(r.status) ? { [`${r.status}_at`]: r.updated_at } : {})
+    if (loading.value) load(lastMore)
   } catch (e: any) {
     aerr.value = e.code === 'INVALID_STATE_TRANSITION' ? t('admin.orders.stale') : errMsg(e)
     if (e.code === 'INVALID_STATE_TRANSITION') load()

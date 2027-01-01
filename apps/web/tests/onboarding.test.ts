@@ -72,3 +72,19 @@ it('跳過 / 重新開始同步 user.onboarding_done', async () => {
   expect(user.value.onboarding_done).toBe(false)
   expect(o.active.value).toBe(true)
 })
+
+it('跳過進行中的重抓不蓋回；失敗還原步驟狀態', async () => {
+  const o = useOnboarding()
+  api.mockResolvedValueOnce(state('item'))
+  await o.refresh()
+  let late!: (v: any) => void, fail!: (e: Error) => void
+  api.mockReturnValueOnce(new Promise((r) => { late = r })).mockReturnValueOnce(new Promise((_, r) => { fail = r }))
+  const refreshing = o.refresh(), closing = o.finish(true)
+  expect(o.active.value).toBe(false)
+  late(state('publish')); await refreshing
+  expect(o.state.value?.current).toBe('item')
+  await o.refresh() // 已標記完成：清空步驟
+  fail(new Error('offline'))
+  await expect(closing).rejects.toThrow('offline')
+  expect([o.active.value, o.state.value?.current]).toEqual([true, 'item'])
+})

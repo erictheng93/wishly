@@ -39,7 +39,10 @@ async function send() {
       })
       attachment = { name: file.name, data }
     }
-    await api(props.endpoint, { ...options(), method: 'POST', body: { body: body.value.trim(), attachment } })
+    const text = body.value.trim()
+    const sent = await api<{ id?: string }>(props.endpoint, { ...options(), method: 'POST', body: { body: text, attachment } })
+    // 先把剛送出的訊息放上畫面：下面重抓失敗時才不會看起來沒送出而重送
+    if (sent?.id) messages.value.push({ id: sent.id, side: props.endpoint.startsWith('/admin/') ? 'staff' : 'requester', body: text, created_at: new Date().toISOString(), attachment: !!attachment })
     body.value = ''
     if (fileInput.value) fileInput.value.value = ''
     await load()

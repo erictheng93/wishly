@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import Support from '../app/pages/support.vue'
 import SupportThread from '../app/components/SupportThread.vue'
 import AdminSupport from '../app/pages/admin/support.vue'
@@ -32,7 +32,7 @@ beforeEach(() => {
   sessionStorage.clear()
   user.value = null; hint.value = null; route.query = {}; runtime.public.turnstileSiteKey = ''
   fetchMe.mockImplementation(async () => user.value)
-  for (const [k, v] of Object.entries({ computed, nextTick, onBeforeUnmount, onMounted, ref, watch, definePageMeta: () => {}, useHead: () => {}, useSeoMeta: () => {}, useApi: () => ({ api }), useAuth: () => ({ user, fetchMe }), useAuthHint: () => hint, useRoute: () => route, useRuntimeConfig: () => runtime, errMsg: (e: any) => e.message, fmtTime: (v: any) => v, hasStaffRole: (u: any, r: string) => !!u?.staff_roles?.some((x: string) => x === r || x === 'admin') })) vi.stubGlobal(k, v)
+  for (const [k, v] of Object.entries({ computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, definePageMeta: () => {}, useHead: () => {}, useSeoMeta: () => {}, useApi: () => ({ api }), useAuth: () => ({ user, fetchMe }), useAuthHint: () => hint, useRoute: () => route, useRuntimeConfig: () => runtime, errMsg: (e: any) => e.message, fmtTime: (v: any) => v, hasStaffRole: (u: any, r: string) => !!u?.staff_roles?.some((x: string) => x === r || x === 'admin') })) vi.stubGlobal(k, v)
 })
 afterEach(() => { mounted.splice(0).forEach(m => m.unmount()); vi.unstubAllGlobals(); api.mockReset(); fetchMe.mockReset() })
 
@@ -130,7 +130,7 @@ it('後台：匿名工單顯示 mailto，只有 support / admin 看得到回覆�
   await input(el, '.confirm textarea', '已回信')
   el.querySelector<HTMLButtonElement>('.confirm .ok')!.click(); await settle()
   expect(api).toHaveBeenCalledWith('/admin/support-requests/g', { method: 'PATCH', body: { reply: '已回信', share_reply: true } })
-  expect(el.querySelector('[data-kind="guest"]')?.getAttribute('data-status')).toBe('closed')
+  expect(el.querySelector('[data-kind="guest"]')).toBeNull() // 待回覆清單不含已結案
 })
 
 it('後台：狀態篩選三個選項、預設待回覆，切到全部帶 status=all 並標示每列狀態', async () => {

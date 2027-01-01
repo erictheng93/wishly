@@ -39,9 +39,11 @@ async function share(path = 'u') {
 }
 
 // 匿名也要能看：不走 useApi 的 401 轉址，直接帶 cookie 呼叫
-async function load() {
+// quiet：背景重抓，失敗保留現有畫面
+async function load(quiet = false) {
   try { p.value = await $fetch(`${base}/users/${encodeURIComponent(handle)}`, { credentials: 'include', headers: nativeHeaders() }); state.value = 'ok' }
   catch (e: any) {
+    if (quiet) return
     const missing = e.status === 404 || e.statusCode === 404
     // 用 id 的個人頁只給登入者（後端對匿名回 404），先導去登入
     if (missing && !user.value && /^[0-9a-f-]{36}$/i.test(handle)) return navigateTo({ path: '/login', query: { redirect: route.fullPath } })
@@ -53,8 +55,8 @@ const picks = ref<{ basis: string; products: GiftPick[] } | null>(null)
 let picksSeq = 0
 async function loadPicks() {
   const seq = ++picksSeq
-  picks.value = null
-  if (!p.value || ['self', 'blocked'].includes(p.value.relation)) return
+  // 重抓時保留舊內容到新結果回來，避免版面跳動
+  if (!p.value || ['self', 'blocked'].includes(p.value.relation)) { picks.value = null; return }
   try { const r = await fetchGiftPicks(config.public.apiBase, p.value.user.handle ?? p.value.user.id, { limit: 6 }); if (seq === picksSeq) picks.value = r.products.length ? r : null } catch { if (seq === picksSeq) picks.value = null }
 }
 onMounted(async () => {
@@ -63,19 +65,41 @@ onMounted(async () => {
   if (p.value?.user.handle && p.value.user.handle !== handle.toLowerCase()) useRouter().replace(`/u/${p.value.user.handle}`)
 })
 
-async function run(f: () => Promise<any>) {
+// 成功後背景重抓（可見內容由伺服器過濾）；重抓完成前 busy 不放開，取消 / 接受需要的 request_id 才會是新的
+async function refetch() { await load(true); loadPicks() }
+async function run(f: () => Promise<any>, after: string) {
   busy.value = true; err.value = ''
-  try { await f(); await load(); loadPicks() } catch (e) { err.value = apiErrMsg(e as any) } finally { busy.value = false }
+  try { await f(); p.value.relation = after; await refetch() } catch (e) { err.value = apiErrMsg(e as any) } finally { busy.value = false }
 }
-const add = () => run(() => api('/friends/requests', { method: 'POST', body: { to: handle } }))
+// 樂觀改關係，失敗還原；send 可回傳伺服器認定的關係
+const actions = ref<HTMLElement>()
+async function optimistic(next: string, send: () => Promise<string | void>) {
+  if (busy.value) return
+  // 按鈕會換掉，先把焦點留在動作列
+  if (actions.value?.contains(document.activeElement)) actions.value.focus()
+  const prev = p.value.relation
+  busy.value = true; err.value = ''; p.value.relation = next
+  try { const r = await send(); if (r) p.value.relation = r }
+  catch (e) { p.value.relation = prev; err.value = apiErrMsg(e as any) }
+  await refetch(); busy.value = false
+}
+const add = () => optimistic('outgoing', async () => {
+  const r = await api('/friends/requests', { method: 'POST', body: { to: handle } })
+  if (r?.status === 'friends') { refreshReqCount(true); return 'friend' }
+})
 const { refresh: refreshReqCount } = useFriendRequests()
-const accept = () => run(async () => { await api(`/friends/requests/${p.value.request_id}/accept`, { method: 'POST' }); refreshReqCount(true) })
-const dropRequest = () => run(async () => { await api(`/friends/requests/${p.value.request_id}`, { method: 'DELETE' }); refreshReqCount(true) })
+// 剛送出申請而重抓失敗時還沒有 request_id：先補抓
+async function requestId() {
+  if (!p.value.request_id) await load(true)
+  return p.value.request_id
+}
+const accept = () => optimistic('friend', async () => { await api(`/friends/requests/${await requestId()}/accept`, { method: 'POST' }); refreshReqCount(true) })
+const dropRequest = () => optimistic('none', async () => { await api(`/friends/requests/${await requestId()}`, { method: 'DELETE' }); refreshReqCount(true) })
 const unfriending = ref(false)
-const unfriend = () => run(async () => { await api(`/friends/${p.value.user.id}`, { method: 'DELETE' }); unfriending.value = false })
+const unfriend = () => run(async () => { await api(`/friends/${p.value.user.id}`, { method: 'DELETE' }); unfriending.value = false }, 'none')
 const blocking = ref(false)
-const block = () => run(async () => { await api(`/users/${p.value.user.id}/block`, { method: 'POST' }); blocking.value = false })
-const unblock = () => run(() => api(`/users/${p.value.user.id}/block`, { method: 'DELETE' }))
+const block = () => run(async () => { await api(`/users/${p.value.user.id}/block`, { method: 'POST' }); blocking.value = false; refreshReqCount(true) }, 'blocked')
+const unblock = () => run(() => api(`/users/${p.value.user.id}/block`, { method: 'DELETE' }), 'none')
 // 檢舉使用者：登入者專用，不走 Turnstile，原因選項沿用清單檢舉的文案
 const REASONS = ['scam', 'inappropriate', 'copyright', 'personal_info', 'other']
 const reporting = ref(false), rReason = ref('scam'), rDetail = ref(''), rBusy = ref(false), rErr = ref(''), rSent = ref(false)
@@ -94,7 +118,7 @@ async function sendReport() {
     <CreatorHeader :title="p ? p.user.display_name : $t('me.profile.page')" :back="user ? '/friends' : '/'" :no-title="!!p" />
     <p v-if="state === 'loading'" class="c-mute" role="status">{{ $t('me.loading') }}</p>
     <section v-else-if="state === 'gone'" class="c-gone"><p class="c-gone-t">{{ $t('me.profile.gone') }}</p></section>
-    <section v-else-if="state === 'error'" class="c-gone err"><p class="c-err c-gone-t" role="alert">{{ $t('me.profile.loadFailed') }}</p><button class="c-btn" @click="load">{{ $t('me.retry') }}</button></section>
+    <section v-else-if="state === 'error'" class="c-gone err"><p class="c-err c-gone-t" role="alert">{{ $t('me.profile.loadFailed') }}</p><button class="c-btn" @click="load()">{{ $t('me.retry') }}</button></section>
     <template v-else>
       <img v-if="p.user.cover_image_url || p.user.cover_preset" :src="p.user.cover_image_url || `/covers/${p.user.cover_preset}.svg`" alt="" class="pf-cover">
       <section class="pf-hero">
@@ -107,7 +131,7 @@ async function sendReport() {
           <NuxtLink v-for="m in p.mutual.users" :key="m.id" :to="profilePath(m)" class="c-row"><span class="pf-av pf-av-s" aria-hidden="true"><img v-if="m.avatar_url" :src="m.avatar_url" alt="" class="pf-img"><template v-else>{{ (m.display_name || '?').slice(0, 1) }}</template></span>{{ m.display_name }}</NuxtLink>
           <span>{{ $t('me.profile.mutual', { n: p.mutual.count }, p.mutual.count) }}</span>
         </p>
-        <div class="c-row wrap pf-act">
+        <div ref="actions" class="c-row wrap pf-act" tabindex="-1">
         <NuxtLink v-if="p.relation === 'self'" to="/settings" class="c-btn">{{ $t('me.profile.editSettings') }}</NuxtLink>
         <template v-else-if="p.relation === 'blocked'">
           <span class="c-mute">{{ $t('me.profile.blocked') }}</span>

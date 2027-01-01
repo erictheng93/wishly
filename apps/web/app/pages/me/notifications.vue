@@ -5,11 +5,12 @@ definePageMeta({ middleware: 'auth' })
 const { t } = useI18n()
 useHead({ title: () => t('me.notifications.title') })
 const { api } = useApi()
-const { unread, version } = useInbox()
+const { unread, version, items, fresh, readOne, readAll: markAll } = useInbox()
 const route = useRoute(), router = useRouter()
 const CATS = ['all', 'account', 'gifts', 'social'] as const
 const cat = computed(() => CATS.find(c => c === route.query.category) ?? 'all')
-const items = ref<any[]>([]), cursor = ref<string | null>(null)
+items.value = [] // 上次造訪的清單不沿用
+const cursor = ref<string | null>(null)
 const loading = ref(true), more = ref(false), err = ref('')
 // 快速切分頁時請求會重疊：只套用最後一次發出的請求，載入旗標也由它收尾
 let loadSeq = 0
@@ -17,24 +18,24 @@ async function load(next = false, quiet = false) {
   const seq = ++loadSeq
   more.value = next
   if (!next && !quiet) loading.value = true
-  err.value = ''
+  if (!quiet) err.value = '' // 背景重抓不可清掉剛顯示的錯誤
   try {
-    const r = await api('/me/notifications', { query: { limit: 20, ...(cat.value !== 'all' ? { category: cat.value } : {}), ...(next && cursor.value ? { before: cursor.value } : {}) } })
-    if (seq !== loadSeq) return
+    const r: any = await fresh(() => api('/me/notifications', { query: { limit: 20, ...(cat.value !== 'all' ? { category: cat.value } : {}), ...(next && cursor.value ? { before: cursor.value } : {}) } }), () => seq === loadSeq)
+    if (!r) return
     items.value = next ? [...items.value, ...r.items] : r.items
     cursor.value = r.next_cursor; unread.value = r.unread
   } catch (e) { if (seq === loadSeq) err.value = errMsg(e) } finally { if (seq === loadSeq) loading.value = more.value = false }
 }
 async function open(n: any) {
-  if (!n.read_at) {
-    try { await api(`/me/notifications/${n.id}/read`, { method: 'POST' }); n.read_at = new Date().toISOString(); unread.value = Math.max(0, unread.value - 1) } catch {}
-  }
+  void readOne(n)
   const to = safeRedirect(n.link, '')
   if (to) await navigateTo(to)
 }
-async function readAll() {
+async function readAll(e: Event) {
+  // 按鈕隨即 disabled，先把焦點移到目前分頁，免得掉到 body
+  ;(e.currentTarget as HTMLElement).closest('main')?.querySelector<HTMLElement>('.c-tabs .on')?.focus()
   err.value = ''
-  try { await api('/me/notifications/read-all', { method: 'POST' }); const now = new Date().toISOString(); items.value.forEach(n => { n.read_at ||= now }); unread.value = 0 } catch (e) { err.value = errMsg(e) }
+  try { await markAll() } catch (x) { err.value = errMsg(x) }
 }
 const when = (iso: string) => new Date(iso).toLocaleString(intlLocale(), { dateStyle: 'short', timeStyle: 'short' })
 const pick = (c: string) => router.replace({ query: c === 'all' ? {} : { category: c } })
@@ -42,6 +43,7 @@ const pick = (c: string) => router.replace({ query: c === 'all' ? {} : { categor
 watch(cat, () => load())
 watch(version, () => { if (!loading.value && !more.value && items.value.length <= 20) load(false, true) })
 onMounted(() => load())
+onBeforeUnmount(() => { loadSeq++ }) // items 是共用狀態，離開後才回來的回應不可寫進去
 </script>
 <template>
   <main class="c-page">

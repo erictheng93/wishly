@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { applyMe } from '~/utils/applyMe'
 // 私人資料：年齡、預設收件地址、居住地址。地址只顯示遮罩值，送出後清掉明文（同 ShippingForm）
 const VIS = ['private', 'friends', 'close'] as const
 const { api } = useApi()
@@ -17,14 +18,14 @@ async function run(k: keyof typeof st, fn: () => Promise<unknown>) {
   s.busy = true; s.err = s.msg = ''
   try { await fn(); s.msg = t('settings.saved') } catch (e: any) { s.err = apiErrMsg(e) } finally { s.busy = false }
 }
-const saveAge = () => run('age', async () => { user.value = await api('/me', { method: 'PATCH', body: { birth_year: birthYear.value ? Number(birthYear.value) : null, age_vis: ageVis.value } }) })
+const saveAge = () => run('age', async () => { applyMe(user, await api('/me', { method: 'PATCH', body: { birth_year: birthYear.value ? Number(birthYear.value) : null, age_vis: ageVis.value } })) })
 const saveShip = () => run('ship', async () => {
   await api('/me/addresses/shipping', { method: 'PUT', body: { recipient_name: ship.recipient_name.trim(), phone: ship.phone.trim(), address: ship.address.trim() } })
   Object.assign(ship, { recipient_name: '', phone: '', address: '' }); await loadAddr()
 })
 const saveHome = () => run('home', async () => {
   if (home.value.trim()) { await api('/me/addresses/home', { method: 'PUT', body: { address: home.value.trim() } }); home.value = '' }
-  user.value = await api('/me', { method: 'PATCH', body: { home_address_vis: homeVis.value } }); await loadAddr()
+  applyMe(user, await api('/me', { method: 'PATCH', body: { home_address_vis: homeVis.value } })); await loadAddr()
 })
 const clear = (k: 'shipping' | 'home') => run(k === 'home' ? 'home' : 'ship', async () => { await api(`/me/addresses/${k}`, { method: 'DELETE' }); await loadAddr() })
 </script>

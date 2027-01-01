@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import '~/assets/console.css' // 後台台帳／KPI 樣式（.c-admin、.k-）
+import { optimisticSet } from '~/utils/optimistic'
 // 客服工單（#92）：所有營運角色可讀；回覆並結案限 support（admin 一律可）。
 definePageMeta({ middleware: 'staff' })
 const { t } = useI18n()
@@ -20,16 +21,21 @@ const status = ref<'all' | 'open' | 'closed'>(qs === 'all' || qs === 'closed' ? 
 const rows = ref<any[]>([]), cursor = ref<string | null>(null), loading = ref(false)
 const err = ref(''), msg = ref('')
 
+let seq = 0, lastMore = false // 較慢回來的舊請求不可蓋掉新列表
 async function load(more = false) {
+  const my = ++seq
+  lastMore = more
   loading.value = true; err.value = ''
   try {
     const r = await api('/admin/support-requests', { query: { status: status.value, limit: 20, cursor: more ? cursor.value : undefined } })
+    if (my !== seq) return
     rows.value = more ? [...rows.value, ...r.data] : r.data; cursor.value = r.next_cursor ?? null
-  } catch (e) { err.value = errMsg(e) } finally { loading.value = false }
+  } catch (e) { if (my === seq) err.value = errMsg(e) } finally { if (my === seq) loading.value = false }
 }
 watch(status, () => load())
 const assignees = ref<{ id: string, display_name: string }[]>([])
-const assigning = ref(''), assignmentError = ref('')
+const assignmentError = ref('')
+const assignErr = reactive<Record<string, string>>({})
 async function loadAssignees() {
   assignmentError.value = ''
   try { assignees.value = (await api('/admin/support-requests/assignees')).data }
@@ -39,16 +45,24 @@ onMounted(() => {
   if (canReply.value) loadAssignees()
   load()
 })
+function patchRow(id: string, patch: object) {
+  const x = rows.value.find(y => y.id === id)
+  if (x) Object.assign(x, patch)
+}
 async function assign(r: any, event: Event) {
-  const select = event.target as HTMLSelectElement
-  assigning.value = r.id
-  err.value = ''
+  const id = r.id, uid = (event.target as HTMLSelectElement).value || null
+  const next = { assignee_id: uid, assignee_name: assignees.value.find(a => a.id === uid)?.display_name ?? null }
+  delete assignErr[id]
   try {
-    const updated = await api(`/admin/support-requests/${r.id}/assignment`, { method: 'PATCH', body: { assignee_id: select.value || null } })
-    r.assignee_id = updated.assignee_id
-    r.assignee_name = assignees.value.find(a => a.id === updated.assignee_id)?.display_name ?? null
-  } catch (e) { select.value = r.assignee_id ?? ''; err.value = errMsg(e) }
-  finally { assigning.value = '' }
+    const done = await optimisticSet(`support-assignee:${id}`, { assignee_id: r.assignee_id ?? null, assignee_name: r.assignee_name ?? null }, next,
+      v => patchRow(id, v), v => api(`/admin/support-requests/${id}/assignment`, { method: 'PATCH', body: { assignee_id: v.assignee_id } }))
+    if (done === undefined) return // 已被同一列更新的選擇取代
+    patchRow(id, next) // 寫入期間的重抓可能帶回舊值
+    if (loading.value) load(lastMore)
+  } catch (e) {
+    if (rows.value.some(x => x.id === id)) assignErr[id] = errMsg(e)
+    else err.value = errMsg(e)
+  }
 }
 
 const mailto = (r: any) => `mailto:${r.contact_email}?subject=${encodeURIComponent(t('common.supportSubject') + ' · ' + r.id)}`
@@ -60,8 +74,19 @@ async function submit() {
   busy.value = true; aerr.value = ''
   try {
     const r = await api(`/admin/support-requests/${row.id}`, { method: 'PATCH', body: { reply: reply.value.trim(), ...(row.kind === 'guest' ? { share_reply: true } : {}) } })
-    Object.assign(row, r)
     msg.value = t('admin.support.done'); act.value = null
+    if (status.value === 'open' && r.status === 'closed') {
+      const at = rows.value.findIndex(x => x.id === row.id)
+      rows.value = rows.value.filter(x => x.id !== row.id)
+      // 移除的列帶走了焦點：移到原位置的下一列
+      nextTick(() => {
+        if (document.activeElement && document.activeElement !== document.body) return
+        const cards = document.querySelectorAll('main article')
+        ;(cards[Math.min(at, cards.length - 1)]?.querySelector('button') ?? document.querySelector<HTMLElement>('main select'))?.focus()
+      })
+    } else patchRow(row.id, r)
+    if (loading.value) load(lastMore)
+    else if (!rows.value.length && cursor.value) load(true)
   } catch (e: any) {
     if (e.code === 'INVALID_STATE_TRANSITION') { act.value = null; await load(); err.value = t('admin.support.stale') }
     else aerr.value = errMsg(e)
@@ -102,12 +127,13 @@ async function submit() {
       <SupportThread :endpoint="`/admin/support-requests/${r.id}/messages`" :writable="canReply && r.status === 'open'" />
       <label v-if="canReply && r.status === 'open'" class="c-field">
         <span>{{ $t('admin.support.assignee') }}</span>
-        <select :value="r.assignee_id ?? ''" :disabled="!!assigning || !!assignmentError" @change="assign(r, $event)">
+        <select :value="r.assignee_id ?? ''" :disabled="!!assignmentError" @change="assign(r, $event)">
           <option value="">{{ $t('admin.support.unassigned') }}</option>
           <option v-if="r.assignee_id && !assignees.some(a => a.id === r.assignee_id)" :value="r.assignee_id">{{ r.assignee_name ?? r.assignee_id }}</option>
           <option v-for="a in assignees" :key="a.id" :value="a.id">{{ a.display_name }}</option>
         </select>
       </label>
+      <p v-if="assignErr[r.id]" class="c-err" role="alert">{{ assignErr[r.id] }}</p>
       <dl class="c-dl">
         <template v-if="r.kind === 'guest'"><dt>{{ $t('me.support.ticketId') }}</dt><dd class="admin-id">{{ r.id }}</dd></template>
         <template v-if="!canReply || r.status !== 'open'"><dt>{{ $t('admin.support.assignee') }}</dt><dd>{{ r.assignee_name ?? r.assignee_id ?? $t('admin.support.unassigned') }}</dd></template>

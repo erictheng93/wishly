@@ -17,15 +17,19 @@ const view = ref<'targets' | 'rows'>(tgt.value || q('view') === 'rows' ? 'rows' 
 const shown = ref(view.value) // 已載入資料的形狀；切換檢視時舊資料不可套用新版型
 const rows = ref<any[]>([]), cursor = ref<string | number | null>(null), loading = ref(false), err = ref(''), msg = ref('')
 let seq = 0 // 切換篩選時，較慢回來的舊請求不可蓋掉新列表
+let lastMore = false
+const closed = new Set<string>() // 已（或正在）結案的檢舉；結案不可逆，舊回應帶回的 open 列一律濾掉
 async function load(more = false) {
   const my = ++seq, v = view.value
+  lastMore = more
   loading.value = true; err.value = ''
   const f: Record<string, any> = { status: status.value, kind: kind.value || undefined, reason: reason.value || undefined, from: from.value || undefined, to: to.value || undefined }
   if (v === 'rows' && tgt.value) f[`${tgt.value.kind}_id`] = tgt.value.id
   try {
     const r = await api(v === 'targets' ? '/admin/reports/targets' : '/admin/reports', { query: { ...f, ...(v === 'targets' ? { offset: more ? cursor.value : undefined } : { cursor: more ? cursor.value : undefined }) } })
     if (my !== seq) return
-    rows.value = more ? [...rows.value, ...r.data] : r.data; cursor.value = (v === 'targets' ? r.next_offset : r.next_cursor) ?? null; shown.value = v
+    const data = r.data.filter((x: any) => !(x.status === 'open' && closed.has(x.id)))
+    rows.value = more ? [...rows.value, ...data] : data; cursor.value = (v === 'targets' ? r.next_offset : r.next_cursor) ?? null; shown.value = v
   } catch (e) { if (my === seq) err.value = errMsg(e) } finally { if (my === seq) loading.value = false }
 }
 watch(status, s => { view.value = tgt.value || s !== 'open' ? 'rows' : 'targets' })
@@ -56,7 +60,64 @@ const note = ref(''), busy = ref(false), actErr = ref('')
 const name = (r: any) => r.wishlist?.title ?? r.user?.display_name ?? r.org?.display_name ?? ''
 function ask(r: any, mode: Act['mode']) {
   if (busy.value) return
-  act.value = { r, mode }; note.value = ''; actErr.value = ''
+  act.value = { r, mode }; note.value = mode === 'dismissed' || mode === 'actioned' ? drafts[r.id] ?? '' : ''; actErr.value = ''
+}
+const drafts: Record<string, string> = {} // 結案失敗時保留備註，重開對話框帶回
+const rowErr = reactive<Record<string, string>>({})
+const resolving = reactive<Record<string, string>>({}) // 檢舉 id → 對象 id，同對象其他列的待處理數先扣掉
+const targetId = (r: any): string => r.wishlist?.id ?? r.user?.id ?? r.org?.id
+const openCount = (r: any) => r.target_open_count - Object.values(resolving).filter(x => x === targetId(r)).length
+const filterKey = () => JSON.stringify([status.value, kind.value, reason.value, from.value, to.value, view.value, tgt.value?.id])
+// 移除的列帶走了焦點：移到原位置的下一列
+function refocus(at: number) {
+  nextTick(() => {
+    if (document.activeElement && document.activeElement !== document.body) return
+    const cards = document.querySelectorAll('main article')
+    ;(cards[Math.min(at, cards.length - 1)]?.querySelector('button') ?? document.querySelector<HTMLElement>('main select'))?.focus()
+  })
+}
+function refill() {
+  if (loading.value) load(lastMore) // 寫入前發出的回應可能是舊的
+  else if (!rows.value.length && cursor.value) load(true)
+}
+async function resolve(r: any, mode: string, text: string) {
+  const key = filterKey(), at = rows.value.findIndex(x => x.id === r.id)
+  closed.add(r.id); resolving[r.id] = targetId(r); delete rowErr[r.id]
+  rows.value = rows.value.filter(x => x.id !== r.id)
+  refocus(at)
+  try {
+    const v = await api(`/admin/reports/${r.id}`, { method: 'PATCH', body: { status: mode, note: text || undefined } })
+    delete drafts[r.id]; delete resolving[r.id]
+    // 取最小值：回應可能亂序，或期間重抓的列已經扣過
+    for (const x of rows.value) if (targetId(x) === targetId(r)) x.target_open_count = Math.min(x.target_open_count, v?.target_open_count ?? r.target_open_count - 1)
+    dropHist(r); refill()
+  } catch (e) {
+    closed.delete(r.id); delete resolving[r.id]; drafts[r.id] = text; rowErr[r.id] = errMsg(e)
+    // 只插回同一篩選的清單；依 id 順序（後端排序）找原位置，超出已載入範圍就不插
+    if (filterKey() === key && shown.value === 'rows' && !rows.value.some(x => x.id === r.id)) {
+      const i = rows.value.findIndex(x => x.id > r.id)
+      if (i >= 0) rows.value.splice(i, 0, r)
+      else if (!cursor.value || r.id <= cursor.value) rows.value.push(r)
+    }
+    if (!rows.value.some(x => x.id === r.id)) err.value = errMsg(e)
+  }
+}
+// 下架 / 恢復 / 停權 / 解除成功後只改受影響的列，不重抓
+function applyModeration(r: any, mode: Act['mode']) {
+  const list = mode === 'hide' || mode === 'restore'
+  const same = (x: any) => list ? x.wishlist?.id === r.wishlist.id : x.user?.id === r.user.id
+  for (const x of rows.value.filter(same)) {
+    if (list) x.wishlist.moderation_status = mode === 'hide' ? 'hidden' : 'ok'
+    else x.user.suspended = mode === 'suspend'
+  }
+  if (mode !== 'hide' && mode !== 'suspend') return
+  // 後端在下架 / 停權時一併把同對象的待處理檢舉結案
+  const done = rows.value.filter(x => same(x) && x.status === 'open')
+  if (!done.length) return
+  const at = rows.value.indexOf(done[0])
+  for (const x of done) closed.add(x.id)
+  rows.value = rows.value.filter(x => !done.includes(x))
+  refocus(at)
 }
 const needReason = computed(() => !['actioned', 'dismissed'].includes(act.value?.mode ?? ''))
 const TITLE: Record<string, string> = { hide: 'hideList', suspend: 'suspendUser', restore: 'restoreList', unsuspend: 'unsuspendUser', actioned: 'markDone', dismissed: 'dismiss' }
@@ -69,14 +130,17 @@ async function submit() {
   const { r, mode } = act.value
   busy.value = true; actErr.value = ''
   const text = note.value.trim()
+  if (mode === 'dismissed' || mode === 'actioned') {
+    act.value = null; busy.value = false; msg.value = ''
+    return resolve(r, mode, text)
+  }
   try {
     if (mode === 'hide') await api(`/admin/wishlists/${r.wishlist.id}/moderation`, { method: 'PATCH', body: { moderation_status: 'hidden', reason: text } })
     else if (mode === 'restore') await api(`/admin/wishlists/${r.wishlist.id}/moderation`, { method: 'PATCH', body: { moderation_status: 'ok', reason: text } })
-    else if (mode === 'suspend' || mode === 'unsuspend') await api(`/admin/users/${r.user.id}`, { method: 'PATCH', body: { blocked: mode === 'suspend', reason: text } })
-    else await api(`/admin/reports/${r.id}`, { method: 'PATCH', body: { status: mode, note: text || undefined } })
+    else await api(`/admin/users/${r.user.id}`, { method: 'PATCH', body: { blocked: mode === 'suspend', reason: text } })
     act.value = null
-    msg.value = DONE[mode] ? t(`admin.reports.${DONE[mode]}`) : ''
-    await load()
+    msg.value = t(`admin.reports.${DONE[mode]}`)
+    applyModeration(r, mode); dropHist(r); refill()
   } catch (e) { if (act.value) actErr.value = errMsg(e); else err.value = errMsg(e) } finally { busy.value = false }
 }
 const reasonLabel = computed(() => ({ hide: 'hideReason', suspend: 'suspendReason', restore: 'restoreReason', unsuspend: 'unsuspendReason' } as Record<string, string>)[act.value?.mode ?? ''])
@@ -85,6 +149,12 @@ const SNAP_MAX = 10
 // 處置紀錄：展開才載入，以被檢舉使用者（或清單建立者）為鍵
 const hist = reactive<Record<string, any>>({})
 const histUid = (r: any) => r.user?.id ?? r.wishlist?.owner?.id
+// 處置後紀錄過期：整個丟掉（進行中的舊回應只寫到舊物件），展開中的重新載入
+function dropHist(r: any) {
+  const id = histUid(r), wasOpen = hist[id]?.open
+  delete hist[id]
+  if (wasOpen) toggleHist(r)
+}
 async function toggleHist(r: any) {
   const id = histUid(r)
   if (!hist[id]) hist[id] = { open: false, loading: false, data: null, err: '' }
@@ -206,7 +276,8 @@ const href = (r: any) => `/u/${(r.user ?? r.wishlist.owner).handle || (r.user ??
           </template>
         </div>
       </div>
-      <div v-if="r.status === 'open' && r.target_open_count > 1" class="c-mute" data-testid="more-open">{{ $t('admin.reports.moreOpen', { n: r.target_open_count }) }}</div>
+      <div v-if="r.status === 'open' && openCount(r) > 1" class="c-mute" data-testid="more-open">{{ $t('admin.reports.moreOpen', { n: openCount(r) }) }}</div>
+      <p v-if="rowErr[r.id]" class="c-err" role="alert">{{ rowErr[r.id] }}</p>
       <div v-if="r.status === 'open'" class="c-row wrap c-mt">
         <button v-if="r.wishlist && r.wishlist.moderation_status !== 'hidden'" class="c-btn danger c-grow" @click="ask(r, 'hide')">{{ $t('admin.reports.hideList') }}</button>
         <button v-if="r.user && !r.user.suspended" class="c-btn danger c-grow" @click="ask(r, 'suspend')">{{ $t('admin.reports.suspendUser') }}</button>

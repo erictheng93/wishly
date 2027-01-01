@@ -14,7 +14,7 @@ const stubs = Object.fromEntries(['NuxtLink', 'UiIcon', 'SupportLink', 'CreatorH
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await nextTick() }
 const deferred = () => { let resolve!: (v?: any) => void, reject!: (e: Error) => void; const promise = new Promise<any>((a, b) => { resolve = a; reject = b }); return { promise, resolve, reject } }
 const $ = <T = HTMLInputElement>(s: string) => mounted!.el.querySelector(s) as T
-const show = async (c: any) => { mounted = mount({ render: () => h(Suspense, null, { default: () => h(c) }) }, {}, stubs); await settle() }
+const show = async (c: any) => { mounted = mount({ render: () => h(Suspense, null, { default: () => h(c) }) }, {}, stubs, { profilePath: () => '/u/x' }); await settle() }
 
 beforeEach(() => {
   user.value = null
@@ -88,4 +88,17 @@ it('組織後台：儲存簡介等待中新打的字不被回應蓋掉', async (
   await input(mounted!.el, '[name=website]', 'typed')
   patch.resolve({ ...org, intro: 'old' }); await settle()
   expect([$('[name=website]').value, $('[name=intro]').value]).toEqual(['typed', 'old'])
+})
+
+it('設定頁：解除封鎖立刻移除該列，失敗插回；另一列不受影響', async () => {
+  user.value = { id: 'u1', display_name: 'a', identities: [] }
+  const del = deferred()
+  api.mockImplementation((path: string, o?: any) => o?.method === 'DELETE' ? del.promise : Promise.resolve(path === '/me/blocks' ? { users: [{ id: 'b1', display_name: 'X' }, { id: 'b2', display_name: 'Y' }] } : { data: [], users: [] }))
+  await show(Settings)
+  const rows = () => [...mounted!.el.querySelectorAll<HTMLButtonElement>('[aria-labelledby="blocks-title"] li button')]
+  rows()[0]!.click(); await settle()
+  expect(rows().map(b => b.disabled)).toEqual([false])
+  del.reject(new Error('boom')); await settle()
+  expect(rows()).toHaveLength(2)
+  expect(mounted!.el.textContent).toContain('boom')
 })

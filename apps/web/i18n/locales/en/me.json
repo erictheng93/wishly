@@ -275,6 +275,8 @@
       "revoke": "Revoke",
       "gen": "Create invite link",
       "revokeExisting": "Revoke existing invite",
+      "reqGone": "That friend request is no longer there.",
+      "revoked": "Invite link revoked.",
       "incoming": "Invitations received",
       "accept": "Accept",
       "decline": "Decline",

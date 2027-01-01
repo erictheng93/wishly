@@ -5,6 +5,7 @@ const { unread, latest, readOne, readAll } = useInbox()
 const { t } = useI18n()
 const route = useRoute()
 const open = ref(false)
+const err = ref('')
 const root = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
 const panelId = useId()
@@ -22,10 +23,17 @@ function focusout(e: FocusEvent) {
 }
 async function go(n: any) {
   open.value = false
-  await readOne(n)
+  void readOne(n)
   const to = safeRedirect(n.link, '')
   if (to) await navigateTo(to)
 }
+async function all(e: Event) {
+  // 按鈕隨即 disabled，先把焦點移到旁邊的連結，免得掉到 body
+  ;((e.currentTarget as HTMLElement).nextElementSibling as HTMLElement | null)?.focus()
+  err.value = ''
+  try { await readAll() } catch (x) { err.value = errMsg(x) }
+}
+watch(open, (v) => { if (!v) err.value = '' })
 onMounted(() => document.addEventListener('click', away))
 onBeforeUnmount(() => document.removeEventListener('click', away))
 watch(() => route.fullPath, () => { open.value = false })
@@ -43,8 +51,9 @@ watch(() => route.fullPath, () => { open.value = false })
           <button type="button" @click="go(n)"><span v-if="!n.read_at" class="sr-only">{{ $t('me.notifications.unread') }}：</span><b>{{ n.title }}</b><span v-if="n.body" class="c-bell-body">{{ n.body }}</span></button>
         </li>
       </ul>
+      <p v-if="err" class="c-err" role="alert">{{ err }}</p>
       <footer>
-        <button type="button" :disabled="!unread" @click="readAll">{{ $t('me.notifications.readAll') }}</button>
+        <button type="button" :disabled="!unread" @click="all">{{ $t('me.notifications.readAll') }}</button>
         <NuxtLink to="/me/notifications">{{ $t('me.notifications.viewAll') }}</NuxtLink>
       </footer>
     </section>
@@ -63,6 +72,7 @@ watch(() => route.fullPath, () => { open.value = false })
 .c-bell-pop li.unread button::before{content:"";position:absolute;left:8px;top:16px;width:6px;height:6px;background:var(--red)}
 .c-bell-pop li.unread b{font-weight:800}.c-bell-pop li b{font-weight:600;overflow-wrap:anywhere}
 .c-bell-body{color:var(--mute);font-size:13px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.c-bell-pop>.c-err{margin:0;padding:8px 16px;border-top:1px solid var(--line)}
 .c-bell-empty{margin:0;padding:16px;color:var(--mute);font-size:14px}
 .c-bell-pop footer{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--ink-line)}
 .c-bell-pop footer>*{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:0;background:none;color:var(--fg);font:600 12px/1 var(--mono);letter-spacing:.06em;cursor:pointer}

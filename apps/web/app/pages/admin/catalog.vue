@@ -21,7 +21,7 @@ async function loadProducts(more = false) {
   pLoading.value = true; err.value = ''
   try {
     const r = await api('/admin/catalog/products', { query: { brand_id: brandFilter.value || undefined, page: more ? pNext.value : undefined } })
-    products.value = more ? [...products.value, ...r.products] : r.products; pNext.value = r.next_page ?? null
+    products.value = more ? [...products.value, ...r.products.filter((x: any) => !products.value.some(p => p.id === x.id))] : r.products; pNext.value = r.next_page ?? null
   } catch (e) { err.value = errMsg(e) } finally { pLoading.value = false }
 }
 watch(brandFilter, () => loadProducts())
@@ -55,10 +55,24 @@ async function save() {
   busy.value = true; ferr.value = ''
   const path = tab.value === 'brands' ? '/admin/brands' : '/admin/catalog/products'
   try {
-    await api(editing.value ? `${path}/${editing.value.id}` : path, { method: editing.value ? 'PATCH' : 'POST', body: body() })
+    const brand = tab.value === 'brands'
+    const res = await api(editing.value ? `${path}/${editing.value.id}` : path, { method: editing.value ? 'PATCH' : 'POST', body: body() })
     open.value = false; msg.value = t('admin.catalog.saved')
-    await (tab.value === 'brands' ? loadBrands() : loadProducts())
+    const saved = brand ? res?.brand : res?.product
+    if (!saved) await (brand ? loadBrands() : loadProducts())
+    else merge(brand, saved)
   } catch (e) { ferr.value = errMsg(e) } finally { busy.value = false }
+}
+// 以回應就地更新，保留已載入的分頁與捲動。
+// shortcut: 改排序值不會立即換位置，新增 / 移出造成的 offset 位移只靠載入更多時去重；要精確就改成依已載入頁數重抓
+function merge(brand: boolean, saved: any) {
+  const list = brand ? brands : products
+  const i = list.value.findIndex(x => x.id === saved.id)
+  if (!brand && brandFilter.value && saved.brand_id !== brandFilter.value) { if (i >= 0) list.value.splice(i, 1); return }
+  if (i >= 0) { list.value[i] = saved; return }
+  const at = list.value.findIndex(x => x.sort_order > saved.sort_order || (x.sort_order === saved.sort_order && (!brand || x.name > saved.name)))
+  if (at >= 0) list.value.splice(at, 0, saved)
+  else if (brand || !pNext.value) list.value.push(saved)
 }
 const toggle = (list: string[], v: string) => { const i = list.indexOf(v); i < 0 ? list.push(v) : list.splice(i, 1) }
 </script>

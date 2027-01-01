@@ -11,7 +11,7 @@ const rcpt = ref<any>(null), rcptPre = ref<{ claimId: string; qty: number }>()
 // 後端的 item_id 對應元件的 id
 const rcptItem = computed(() => rcpt.value && { ...rcpt.value, id: rcpt.value.item_id })
 async function load() {
-  try { data.value = await api(`/orgs/${org}/sites/${wid}/receipts`) } catch (e) { err.value = errMsg(e) } finally { loading.value = false }
+  try { data.value = await api(`/orgs/${org}/sites/${wid}/receipts`); err.value = '' } catch (e) { err.value = errMsg(e) } finally { loading.value = false }
 }
 // 掃捐助者 QR 進來：?claim=&item=&qty= 自動開啟對應品項並預填，志工仍須自己按送出；處理完拿掉 query 避免重新整理又跳一次
 const scanErr = ref('')
@@ -25,7 +25,12 @@ async function applyScan() {
 }
 onMounted(async () => { await load(); if (data.value) await applyScan() })
 function openReceipt(i: any, pre?: { claimId: string; qty: number }) { rcptPre.value = pre; rcpt.value = i }
-async function receiptSaved() { rcpt.value = null; await load() }
+async function receiptSaved() {
+  rcpt.value = null
+  await load()
+  // 累計沒更新時容易重複登記：把錯誤與重試捲進視野
+  if (err.value) nextTick(() => document.querySelector('.rc [role=alert]')?.scrollIntoView({ block: 'center' }))
+}
 // 匯出 CSV：直接用已載入的 data 在瀏覽器產生（與 Qr.vue 存圖同為 <a download>，原生殼未另行處理）
 const hasEntries = computed(() => !!data.value?.items?.some((i: any) => i.entries?.length))
 function exportCsv() {
@@ -43,7 +48,7 @@ function exportCsv() {
 <template>
   <main class="c-page rc">
     <CreatorHeader :title="data?.site?.title || $t('org.console.receipts')" :back="`/orgs/${org}`" />
-    <p v-if="err" class="c-err c-errbox" role="alert">{{ err }}</p>
+    <p v-if="err" class="c-err c-errbox" role="alert">{{ err }} <button type="button" class="c-btn" data-testid="reload" @click="load">{{ $t('lists.common.retry') }}</button></p>
     <p v-if="scanErr" class="c-err c-errbox" role="alert" data-testid="scan-err">{{ scanErr }}</p>
     <p v-if="loading" class="c-mute" role="status">{{ $t('org.apply.loading') }}</p>
     <template v-else-if="data">
@@ -56,7 +61,7 @@ function exportCsv() {
           <strong>{{ i.title }}</strong>
           <span class="c-mute">{{ $t(`org.relief.category.${i.category}`) }}・{{ $t(`org.relief.urgency.${i.urgency}`) }}</span>
           <span class="c-mute">{{ $t('org.relief.receiptNeeded', { n: i.qty_needed }) }}　{{ $t('org.relief.receiptTotal', { n: i.total }) }}</span>
-          <button class="c-btn" :disabled="data.site.site_status === 'closed' || data.site.org_status !== 'verified'" @click="openReceipt(i)">{{ $t('org.relief.receiptBtn') }}</button>
+          <button class="c-btn" :disabled="data.site.site_status === 'closed' || data.site.org_status !== 'verified' || !!err" @click="openReceipt(i)">{{ $t('org.relief.receiptBtn') }}</button>
         </li>
       </ul>
     </template>

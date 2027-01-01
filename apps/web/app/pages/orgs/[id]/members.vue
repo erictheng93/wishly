@@ -13,12 +13,24 @@ const members = ref<any[]>([]), invites = ref<any[]>([])
 const err = ref(''), busy = ref(false), copied = ref(false)
 const form = reactive({ email: '', role: 'volunteer', handle: '' })
 const link = ref('')
-const off = ref<any>(null), offErr = ref(''), leaving = ref(false)
+const off = ref<any>(null), leaving = ref(false)
 if (current.value !== id) adopt(id)
 
-async function load() {
-  members.value = await api(`/orgs/${id}/members`)
-  if (isOwner.value) invites.value = (await api<any[]>(`/orgs/${id}/invites`)).filter(i => !i.accepted_at && !i.cancelled_at)
+// 樂觀更新：進行中的值要蓋在重抓結果上；ver 讓寫入期間發出的舊回應作廢
+const pending: Record<string, { n: number; v: any; base: any }> = {}
+const chain: Record<string, Promise<unknown>> = {}
+const gone = new Set<string>()
+const rowErr = reactive<Record<string, string>>({})
+const selfRole = ref<string | null>(null)
+let ver = 0
+async function load(): Promise<void> {
+  const at = ver
+  const list = await api<any[]>(`/orgs/${id}/members`)
+  const inv = isOwner.value ? await api<any[]>(`/orgs/${id}/invites`) : null
+  if (at !== ver) return load()
+  for (const m of list) for (const f of ['role', 'disabled_at']) { const p = pending[`${m.user_id}:${f}`]; if (p) m[f] = p.v }
+  members.value = list
+  if (inv) invites.value = inv.filter(i => !i.accepted_at && !i.cancelled_at && !gone.has(i.id))
 }
 async function run(fn: () => Promise<void>) {
   busy.value = true; err.value = ''
@@ -30,16 +42,52 @@ const invite = () => run(async () => {
   link.value = r.url; copied.value = false; form.email = ''; form.handle = ''
   await load()
 })
-const cancel = (i: any) => run(async () => { await api(`/orgs/${id}/invites/${i.id}`, { method: 'DELETE' }); await load() })
-const patch = (m: any, body: any) => run(async () => { await api(`/orgs/${id}/members/${m.user_id}`, { method: 'PATCH', body }); await load() })
-// 失敗留在確認框內顯示錯誤，所以不走 run()
-async function disable() {
-  const userId = off.value.user_id
-  busy.value = true; offErr.value = ''
-  try { await api(`/orgs/${id}/members/${userId}`, { method: 'PATCH', body: { disabled: true } }) }
-  catch (e) { offErr.value = errMsg(e); busy.value = false; return }
+async function cancel(i: any, e: Event) {
+  const row = (e.currentTarget as HTMLElement).closest('li')!
+  const near = (row.nextElementSibling ?? row.previousElementSibling)?.querySelector('button') ?? document.querySelector<HTMLElement>('.m-form input')
+  const at = invites.value.findIndex(x => x.id === i.id)
+  delete rowErr[i.id]; gone.add(i.id); invites.value.splice(at, 1)
+  nextTick(() => near?.focus())
+  try { await api(`/orgs/${id}/invites/${i.id}`, { method: 'DELETE' }) } catch (e) {
+    gone.delete(i.id); rowErr[i.id] = errMsg(e)
+    if (!invites.value.some(x => x.id === i.id)) invites.value.splice(at, 0, i)
+  } finally { ver++ }
+}
+const find = (uid: string) => members.value.find(m => m.user_id === uid)
+// 同一人的寫入依序送出，避免停用 / 啟用 / 改角色亂序
+function queue(uid: string, body: any) {
+  const p = (chain[uid] ?? Promise.resolve()).then(() => api(`/orgs/${id}/members/${uid}`, { method: 'PATCH', body })).finally(() => { ver++ })
+  chain[uid] = p.catch(() => {})
+  return p
+}
+async function change(uid: string, field: 'role' | 'disabled_at', v: any, body: any) {
+  const key = `${uid}:${field}`
+  const p = pending[key] ??= { n: 0, v, base: find(uid)[field] }
+  const mine = ++p.n
+  p.v = find(uid)[field] = v
+  delete rowErr[uid]
+  try { await queue(uid, body); p.base = v } catch (e) {
+    if (mine !== p.n) return
+    find(uid)[field] = p.base; rowErr[uid] = errMsg(e)
+  } finally { if (mine === p.n) delete pending[key] }
+}
+async function setRole(m: any, role: string) {
+  const uid = m.user_id
+  if (uid !== user.value?.id) return change(uid, 'role', role, { role })
+  // 改自己的角色會失去權限，等伺服器確認
+  selfRole.value = role; delete rowErr[uid]
+  try {
+    await queue(uid, { role })
+    find(uid).role = role
+    await fetchMe(true)
+  } catch (e) { rowErr[uid] = errMsg(e) } finally { selfRole.value = null }
+}
+function disable() {
+  const uid = off.value.user_id
   off.value = null
-  await run(load)
+  change(uid, 'disabled_at', new Date().toISOString(), { disabled: true })
+  // 原本的「停用」鈕隨即消失，焦點移到同一列的「啟用」
+  nextTick(() => document.querySelector<HTMLElement>(`[data-testid="member-${uid}"] button`)?.focus())
 }
 // 離開組織：停用自己；最後一位 owner 會被 LAST_OWNER 擋下（錯誤訊息提示先轉讓）
 const leave = () => { leaving.value = false; run(async () => {
@@ -60,13 +108,14 @@ async function copy() { try { await navigator.clipboard.writeText(link.value); c
         <li v-for="m in members" :key="m.user_id" :data-testid="`member-${m.user_id}`">
           <strong>{{ m.display_name }}</strong><span v-if="m.handle" class="c-mute">@{{ m.handle }}</span>
           <span v-if="m.disabled_at" class="c-mute">{{ $t('org.members.disabled') }}</span>
-          <select v-if="isOwner && !m.disabled_at" :value="m.role" :aria-label="$t('org.members.role')" :disabled="busy" @change="patch(m, { role: ($event.target as HTMLSelectElement).value })">
+          <select v-if="isOwner && !m.disabled_at" :value="(m.user_id === user?.id && selfRole) || m.role" :aria-label="$t('org.members.role')" :disabled="m.user_id === user?.id && !!selfRole" @change="setRole(m, ($event.target as HTMLSelectElement).value)">
             <option v-for="r in ROLES" :key="r" :value="r">{{ $t(`org.members.r.${r}`) }}</option>
           </select>
           <span v-else>{{ $t(`org.members.r.${m.role}`) }}</span>
-          <button v-if="isOwner && !m.disabled_at && m.user_id !== user?.id" type="button" class="c-btn danger" @click="off = m; offErr = ''">{{ $t('org.members.disable') }}</button>
+          <button v-if="isOwner && !m.disabled_at && m.user_id !== user?.id" type="button" class="c-btn danger" @click="off = m">{{ $t('org.members.disable') }}</button>
           <button v-if="!m.disabled_at && m.user_id === user?.id" type="button" class="c-btn danger" :disabled="busy" @click="leaving = true">{{ $t('org.members.leave') }}</button>
-          <button v-if="isOwner && m.disabled_at" type="button" class="c-btn" :disabled="busy" @click="patch(m, { disabled: false })">{{ $t('org.members.enable') }}</button>
+          <button v-if="isOwner && m.disabled_at" type="button" class="c-btn" @click="change(m.user_id, 'disabled_at', null, { disabled: false })">{{ $t('org.members.enable') }}</button>
+          <p v-if="rowErr[m.user_id]" class="c-err m-rowerr" role="alert">{{ rowErr[m.user_id] }}</p>
         </li>
       </ul>
     </section>
@@ -96,13 +145,14 @@ async function copy() { try { await navigator.clipboard.writeText(link.value); c
         <ul class="m-list">
           <li v-for="i in invites" :key="i.id">
             <strong>{{ i.email }}</strong><span>{{ $t(`org.members.r.${i.role}`) }}</span>
-            <button type="button" class="c-btn" :disabled="busy" @click="cancel(i)">{{ $t('org.members.cancel') }}</button>
+            <button type="button" class="c-btn" @click="cancel(i, $event)">{{ $t('org.members.cancel') }}</button>
+            <p v-if="rowErr[i.id]" class="c-err m-rowerr" role="alert">{{ rowErr[i.id] }}</p>
           </li>
         </ul>
       </section>
     </template>
 
-    <CreatorConfirm :open="!!off" :title="$t('org.members.disableTitle')" :text="$t('org.members.disableText', { name: off?.display_name })" danger :busy="busy" :error="offErr" @close="off = null" @ok="disable" />
+    <CreatorConfirm :open="!!off" :title="$t('org.members.disableTitle')" :text="$t('org.members.disableText', { name: off?.display_name })" danger @close="off = null" @ok="disable" />
     <CreatorConfirm :open="leaving" :title="$t('org.members.leave')" :text="$t('org.members.leaveText')" danger :busy="busy" @close="leaving = false" @ok="leave" />
   </main>
 </template>
@@ -115,6 +165,7 @@ async function copy() { try { await navigator.clipboard.writeText(link.value); c
 .m-list select{appearance:none;padding-right:34px!important;background-image:linear-gradient(45deg,transparent 50%,var(--fg) 50%),linear-gradient(135deg,var(--fg) 50%,transparent 50%);background-position:calc(100% - 17px) 50%,calc(100% - 12px) 50%;background-size:5px 5px;background-repeat:no-repeat;min-height:44px;box-sizing:border-box;font:inherit;font-size:14px;padding:0 10px;border:1px solid var(--ink-line);background-color:var(--card);color:var(--fg)}
 .m-list li{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);min-height:56px}
 .m-list li:last-child{border-bottom:0}
+.m-rowerr{flex-basis:100%;margin:0}
 .m-list li>strong{font-size:16px}
 .m-list li>.c-mute{font:500 12px var(--mono)}
 .m-list li>select{min-width:130px;margin-left:auto}

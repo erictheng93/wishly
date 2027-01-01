@@ -11,28 +11,58 @@ const del = ref<any>(null), delBusy = ref(false), delErr = ref('')
 // 永久刪除（僅已封存清單）：需輸入清單名稱才可確認；被進行中的認領 / 採購擋下時在視窗內顯示原因
 const purge = ref<any>(null), purgeWord = ref(''), purgeBusy = ref(false), purgeErr = ref('')
 const archived = ref(false) // 切到已封存列表；一般列表由後端排除已封存，分頁才不會被佔位
+const rowErr = reactive<Record<string, string>>({})
+const unarchiving = new Set<string>()
+// writes：每次寫入成功加一，讀取期間有寫入完成就重抓，避免較早的回應把已移走的列帶回來
+let loadSeq = 0, writes = 0
 async function load(more = false) {
+  const seq = ++loadSeq
   loading.value = true; err.value = ''
   try {
-    const r = await api('/wishlists', { query: { limit: 20, cursor: more ? cursor.value : undefined, status: archived.value ? 'archived' : 'draft,active,closed' } })
-    list.value = more ? [...list.value, ...r.data] : r.data
+    let r: any, at: number
+    do {
+      at = writes
+      r = await api('/wishlists', { query: { limit: 20, cursor: more ? cursor.value : undefined, status: archived.value ? 'archived' : 'draft,active,closed' } })
+      if (seq !== loadSeq) return
+    } while (at !== writes)
+    const rows = r.data.filter((w: any) => !(archived.value && unarchiving.has(w.id)))
+    list.value = more ? [...list.value, ...rows] : rows
     cursor.value = r.next_cursor
-  } catch (e) { err.value = errMsg(e) } finally { loading.value = false }
+  } catch (e) { if (seq === loadSeq) err.value = errMsg(e) } finally { if (seq === loadSeq) loading.value = false }
+}
+// 就地移除一列，焦點移到遞補上來的那張卡
+function drop(id: string) {
+  const k = list.value.findIndex(x => x.id === id)
+  if (k < 0) return
+  list.value = list.value.filter(x => x.id !== id)
+  if (!list.value.length && cursor.value) load(true)
+  nextTick(() => ((document.querySelectorAll('.dsh-title')[Math.min(k, list.value.length - 1)] ?? document.querySelector('.dsh-acts button')) as HTMLElement | null)?.focus({ preventScroll: true }))
 }
 async function archive() {
   delBusy.value = true; delErr.value = ''
-  try { await api(`/wishlists/${del.value.id}`, { method: 'DELETE' }); del.value = null; await load() }
+  const id = del.value.id
+  try { await api(`/wishlists/${id}`, { method: 'DELETE' }); writes++; del.value = null; drop(id) }
   catch (e) { delErr.value = errMsg(e) } finally { delBusy.value = false }
 }
 async function purgeList() {
   purgeBusy.value = true; purgeErr.value = ''
-  try { await api(`/wishlists/${purge.value.id}`, { method: 'DELETE', query: { permanent: true } }); purge.value = null; await load() }
+  const id = purge.value.id
+  try { await api(`/wishlists/${id}`, { method: 'DELETE', query: { permanent: true } }); writes++; purge.value = null; drop(id) }
   catch (e: any) { purgeErr.value = (e.status === 409 && activeBlockMsg(e, t)) || errMsg(e) } finally { purgeBusy.value = false }
 }
 async function unarchive(w: any) {
-  err.value = ''
-  try { await api(`/wishlists/${w.id}`, { method: 'PATCH', body: { status: 'closed' } }); await load() }
-  catch (e) { err.value = errMsg(e) }
+  delete rowErr[w.id]
+  unarchiving.add(w.id); drop(w.id)
+  try {
+    await api(`/wishlists/${w.id}`, { method: 'PATCH', body: { status: 'closed' } }); writes++
+    if (!archived.value) load() // 等待中已切回一般列表，補上這一份
+  } catch (e) {
+    if (!archived.value) { err.value = errMsg(e); return }
+    rowErr[w.id] = errMsg(e)
+    if (list.value.some(x => x.id === w.id)) return
+    const k = list.value.findIndex(x => x.id < w.id) // 後端依 id 由大到小排，插回原位
+    list.value.splice(k < 0 ? list.value.length : k, 0, w)
+  } finally { unarchiving.delete(w.id) }
 }
 function toggleArchived() { archived.value = !archived.value; list.value = []; load() }
 const pctOf = (w: any) => Math.max(0, Math.min(100, Number(w.completion?.completion_pct ?? 0)))
@@ -86,6 +116,7 @@ onMounted(async () => {
         {{ $t('lists.dashboard.hidden', { reason: w.moderation_reason ? $t('lists.common.reasonSuffix', { reason: w.moderation_reason }) : '' }) }}
         <SupportLink :topic="w.title" />
       </div>
+      <p v-if="rowErr[w.id]" class="c-err" role="alert">{{ rowErr[w.id] }}</p>
       <div class="c-row dsh-act">
         <NuxtLink :to="`/lists/${w.id}/progress`" class="c-btn c-grow">{{ $t('lists.common.progress') }}</NuxtLink>
         <template v-if="w.status === 'archived'">

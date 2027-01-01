@@ -25,6 +25,7 @@ watch(amount, () => { err.value = '' })
 
 async function loadWallet() { wallet.value = (await api('/wallet', { query: { limit: 1 } })).wallet }
 async function loadRequests() { requests.value = (await api('/wallet/cash-refunds', { query: { limit: 20 } })).requests ?? [] }
+const reloadWallet = () => loadWallet().catch((e) => { listErr.value = errMsg(e) }) // 失敗要留重試入口
 async function load() {
   listErr.value = ''
   try { await Promise.all([loadWallet(), loadRequests()]) } catch (e) { listErr.value = errMsg(e) } finally { loading.value = false }
@@ -41,13 +42,15 @@ async function submit() {
     idem.reset()
     success.value = t('me.refund.success', { pts: fmtPts(r.request.amount), bal: fmtPts(r.wallet?.balance) })
     amount.value = ''; submitted.value = false
+    // 回應只有總餘額；可退點數先本地扣掉，重抓失敗才不會停在舊值
+    if (wallet.value) wallet.value = { ...wallet.value, balance: r.wallet?.balance, cash_refundable_balance: refundable.value - r.request.amount }
     requests.value = [r.request, ...requests.value.filter(x => x.id !== r.request.id)]
-    await loadWallet().catch(() => {})
+    await reloadWallet()
   } catch (e: any) {
     const r = refundError(e, (k, p) => t(k, p), fmtPts)
     err.value = r.msg
     if (r.frozen) frozenNow.value = true
-    if (r.reloadWallet) loadWallet().catch(() => {})
+    if (r.reloadWallet) reloadWallet()
   } finally { busy.value = false }
 }
 </script>
