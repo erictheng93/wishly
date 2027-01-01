@@ -11,19 +11,35 @@ test('捐助者：已購買 → 已送達；連點不出錯；送達後不可取
   await page.goto('/me/claims')
   const card = page.locator('.g-item', { hasText: '尿布' })
   await expect(card.getByText('已認領')).toBeVisible()
-  // 連點同一按鈕：第二個請求是同一目標狀態，後端冪等回 200，不可出現「不允許的狀態轉換」
+  // 連點同一按鈕：進行中忽略第二下，只送一個 PATCH；畫面不等回應就是「已購買」
   const mark = card.getByRole('button', { name: '標記已購買' })
-  const patches: number[] = []
-  page.on('response', r => { if (r.request().method() === 'PATCH' && r.url().includes('/claims/')) patches.push(r.status()) })
+  const isPatch = (method: string, url: string) => method === 'PATCH' && url.includes('/claims/')
+  const bodies: unknown[] = []
+  page.on('request', r => { if (isPatch(r.method(), r.url())) bodies.push(r.postDataJSON()) })
+  let release!: () => void
+  const gate = new Promise<void>(r => { release = r })
+  await page.route('**/claims/*', async (route) => {
+    if (route.request().method() === 'PATCH') await gate
+    await route.fallback()
+  })
   await mark.evaluate((b: HTMLButtonElement) => { b.click(); b.click() })
-  await expect.poll(() => patches.length).toBe(2)
-  expect(patches).toEqual([200, 200])
-  await expect(card.getByText('已購買')).toBeVisible()
+  await expect(card.getByText('已購買', { exact: true })).toBeVisible({ timeout: 2_000 })
+  const res = page.waitForResponse(r => isPatch(r.request().method(), r.url()))
+  release()
+  expect((await res).status()).toBe(200)
+  await expect(card.getByRole('status')).toHaveCount(0) // 進行中提示消失＝這次操作整個結束
+  await expect(card.getByText('已購買', { exact: true })).toBeVisible()
+  await expect(card.getByText('已送達', { exact: true })).toHaveCount(0) // 沒有被第二下推進
   await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.reload()
+  await expect(card.getByText('已購買', { exact: true })).toBeVisible()
+  expect(bodies).toEqual([{ status: 'purchased' }])
 
+  const delivered = page.waitForResponse(r => isPatch(r.request().method(), r.url())) // 樂觀更新：重新整理前要等寫入完成
   await card.getByRole('button', { name: '標記已送達' }).click()
   await expect(card.getByText('已送達')).toBeVisible()
   await expect(card.getByRole('button', { name: '取消' })).toHaveCount(0)
+  expect((await delivered).ok()).toBe(true)
   await page.reload()
   await expect(page.locator('.g-item', { hasText: '尿布' }).getByText('已送達')).toBeVisible()
 })
