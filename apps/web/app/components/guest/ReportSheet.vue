@@ -49,7 +49,7 @@ async function submit() {
 }
 </script>
 <template>
-  <GuestDialog labelledby="report-title" :dirty="!!detail" @close="emit('close')">
+  <GuestDialog labelledby="report-title" :dirty="!!detail" :busy="busy" @close="emit('close')">
     <form class="g-sheet" @submit.prevent="submit">
       <div id="report-title" class="g-title">{{ $t(kind === 'org' ? 'guest.report.orgTitle' : 'guest.report.title') }}</div>
       <fieldset class="g-fieldset"><legend class="g-mute">{{ $t('guest.report.reasonLegend') }}</legend>
@@ -62,7 +62,7 @@ async function submit() {
       <div v-if="msg" class="g-banner err" role="alert">{{ msg }}</div>
       <button class="g-btn" :disabled="busy || !token">{{ busy ? $t('guest.sending') : $t('guest.report.send') }}</button>
       <p class="g-mute">{{ $t('guest.report.note') }}</p>
-      <button type="button" class="g-link" @click="emit('close')">{{ $t('guest.cancel') }}</button>
+      <button type="button" class="g-link" :disabled="busy" @click="emit('close')">{{ $t('guest.cancel') }}</button>
     </form>
   </GuestDialog>
 </template>

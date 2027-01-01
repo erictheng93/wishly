@@ -190,7 +190,7 @@ async function sendReport() {
       </section>
       <CreatorConfirm :open="unfriending" :title="$t('me.profile.unfriendTitle', { name: p.user.display_name })" :text="$t('me.profile.unfriendText')" :ok="$t('me.profile.unfriend')" danger :busy="busy" :error="err" @close="unfriending = false" @ok="unfriend" />
       <CreatorConfirm :open="blocking" :title="$t('me.profile.blockTitle', { name: p.user.display_name })" :text="$t('me.profile.blockText')" :ok="$t('me.profile.block')" danger :busy="busy" :error="err" @close="blocking = false" @ok="block" />
-      <CreatorSheet :open="reporting" :title="$t('me.profile.reportTitle', { name: p.user.display_name })" @close="reporting = false">
+      <CreatorSheet :open="reporting" :title="$t('me.profile.reportTitle', { name: p.user.display_name })" :busy="rBusy" @close="reporting = false">
         <form @submit.prevent="sendReport">
           <fieldset class="pf-fs"><legend class="c-mute">{{ $t('guest.report.reasonLegend') }}</legend>
             <label v-for="v in REASONS" :key="v" class="c-row"><input v-model="rReason" type="radio" :value="v"> {{ $t('guest.report.reason.' + v) }}</label>
@@ -198,7 +198,7 @@ async function sendReport() {
           <label class="c-field"><span>{{ $t('guest.report.detailLabel') }}</span><textarea v-model="rDetail" rows="3" maxlength="1000" :placeholder="$t('guest.report.placeholder')" /></label>
           <p v-if="rErr" class="c-err" role="alert">{{ rErr }}</p>
           <div class="c-row">
-            <button type="button" class="c-btn c-grow" @click="reporting = false">{{ $t('creator.confirm.cancel') }}</button>
+            <button type="button" class="c-btn c-grow" :disabled="rBusy" @click="reporting = false">{{ $t('creator.confirm.cancel') }}</button>
             <button class="c-btn primary c-grow" :disabled="rBusy">{{ rBusy ? $t('creator.confirm.busy') : $t('guest.report.send') }}</button>
           </div>
         </form>

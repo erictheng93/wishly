@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import '~/assets/creator-pages.css'
+import { optimisticSet } from '~/utils/optimistic'
 definePageMeta({ middleware: 'auth' })
 const { t, locale, locales } = useI18n()
 useHead({ title: () => t('settings.title') })
@@ -78,7 +79,7 @@ async function verifyLinkEmail() {
   if (identityBusy.value || linkCode.value.length !== 6) return
   identityBusy.value = true; identityErr.value = identityMsg.value = ''
   try {
-    user.value = await api('/me/identities/email/verify', { method: 'POST', body: { email: sentEmail.value, code: linkCode.value } })
+    applyUser(await api('/me/identities/email/verify', { method: 'POST', body: { email: sentEmail.value, code: linkCode.value } }))
     sentEmail.value = ''; linkCode.value = ''; cooldown.value = 0; clearInterval(linkTimer)
     identityMsg.value = t('settings.login.emailLinkedMsg')
   } catch (e: any) {
@@ -91,7 +92,7 @@ async function unlinkIdentity() {
   if (identityBusy.value) return
   identityBusy.value = true; identityErr.value = identityMsg.value = ''
   try {
-    user.value = await api(`/me/identities/${removingProvider.value}`, { method: 'DELETE' })
+    applyUser(await api(`/me/identities/${removingProvider.value}`, { method: 'DELETE' }))
     identityMsg.value = t('settings.login.unlinkedMsg', { label: removingLabel.value })
     removingProvider.value = ''; linkEmail.value = user.value.email ?? ''
   } catch (e: any) {
@@ -151,35 +152,50 @@ async function changePassword() {
   } catch (e) { pwErr.value = errMsg(e) } finally { pwBusy.value = false }
 }
 
-async function saveName() {
-  msg.value = err.value = ''
-  try { user.value = await api('/me', { method: 'PATCH', body: { display_name: name.value.trim() } }); msg.value = t('settings.saved') }
-  catch (e) { err.value = errMsg(e) }
+// 通知偏好與語言由樂觀開關自己維護，其他 PATCH 回傳的整份 user 可能較舊，不可蓋掉
+function applyUser(r: any) {
+  user.value = { ...r, notification_prefs: user.value?.notification_prefs ?? r.notification_prefs, locale: user.value?.locale ?? r.locale }
 }
-const nBusy = ref(false), nErr = ref('')
-async function setMailPref(key: 'email_gifts' | 'email_social' | 'inbox_gifts' | 'inbox_social', on: boolean) {
-  nBusy.value = true; nErr.value = ''
-  try { user.value = await api('/me', { method: 'PATCH', body: { notification_prefs: { [key]: on } } }) } catch (e: any) { nErr.value = apiErrMsg(e) } finally { nBusy.value = false }
+const nameBusy = ref(false)
+async function saveName() {
+  if (nameBusy.value) return
+  nameBusy.value = true; msg.value = err.value = ''
+  try { applyUser(await api('/me', { method: 'PATCH', body: { display_name: name.value.trim() } })); msg.value = t('settings.saved') }
+  catch (e) { err.value = errMsg(e) } finally { nameBusy.value = false }
+}
+const nErr = ref('')
+function setMailPref(key: 'email_gifts' | 'email_social' | 'inbox_gifts' | 'inbox_social', on: boolean) {
+  nErr.value = ''
+  optimisticSet(`notify:${key}`, user.value?.notification_prefs?.[key] !== false, on, // 缺鍵 = 開啟
+    (v) => { user.value = { ...user.value, notification_prefs: { ...user.value?.notification_prefs, [key]: v } } },
+    v => api('/me', { method: 'PATCH', body: { notification_prefs: { [key]: v } } }),
+  ).catch((e: any) => { nErr.value = apiErrMsg(e) })
 }
 // 通知語言（users.locale，後端寄信 / 站內信用）與介面語言分開；值用後端的 zh-TW / zh-CN / en / vi / id（utils/localized 的 apiLocale）
 const notifyLangs = computed(() => locales.value.map((l: any) => ({ code: apiLocale(l.code), name: l.name ?? l.code })))
-async function setNotifyLang(v: string) {
-  nBusy.value = true; nErr.value = ''
-  try { user.value = await api('/me', { method: 'PATCH', body: { locale: v } }) } catch (e: any) { nErr.value = apiErrMsg(e) } finally { nBusy.value = false }
+function setNotifyLang(v: string) {
+  nErr.value = ''
+  optimisticSet('notify:locale', user.value?.locale, v,
+    (l) => { user.value = { ...user.value, locale: l } },
+    l => api('/me', { method: 'PATCH', body: { locale: l } }),
+  ).catch((e: any) => { nErr.value = apiErrMsg(e) })
 }
+const socialBusy = ref(false)
 async function saveSocial() {
+  if (socialBusy.value) return
   hMsg.value = hErr.value = ''
   if (hBad.value) { hErr.value = t('settings.social.handleBadErr'); return }
   const birthday = toBirthday(bMonth.value, bDay.value)
   if (birthday === undefined) { hErr.value = t('settings.social.birthdayErr'); return }
+  socialBusy.value = true
   try {
-    user.value = await api('/me', { method: 'PATCH', body: {
+    applyUser(await api('/me', { method: 'PATCH', body: {
       handle: handle.value || null, default_claim_visibility: dcv.value,
-      birthday, birthday_visibility: bVis.value } })
+      birthday, birthday_visibility: bVis.value } }))
     ;[bMonth.value = '', bDay.value = ''] = user.value.birthday?.split('-') ?? [] // 日被夾到月底時同步顯示
     hMsg.value = t('settings.saved')
     useOnboarding().refresh() // 新手導覽：個人資料步驟可能因此完成
-  } catch (e: any) { hErr.value = apiErrMsg(e) }
+  } catch (e: any) { hErr.value = apiErrMsg(e) } finally { socialBusy.value = false }
 }
 async function copyId() { try { await copyText(user.value!.id); idCopied.value = true } catch { msg.value = t('settings.social.copyFail') } }
 async function copyUrl() { try { await copyText(profileUrl.value); copied.value = true } catch { hErr.value = t('settings.social.copyFail') } }
@@ -223,7 +239,7 @@ async function remove() {
         <form @submit.prevent="saveName">
           <label class="c-field"><span>{{ $t('settings.displayName') }}</span><input v-model="name" maxlength="40" required></label>
           <p v-if="msg" class="c-ok" role="status">{{ msg }}</p>
-          <button class="c-btn">{{ $t('settings.save') }}</button>
+          <button class="c-btn" :disabled="nameBusy">{{ $t('settings.save') }}</button>
         </form>
       </section>
       <section class="c-card" aria-labelledby="login-methods-title">
@@ -323,7 +339,7 @@ async function remove() {
           </label>
           <p v-if="hErr" class="c-err" role="alert">{{ hErr }}</p>
           <p v-if="hMsg" class="c-ok" role="status">{{ hMsg }}</p>
-          <button class="c-btn" :disabled="hBad">{{ $t('settings.save') }}</button>
+          <button class="c-btn" :disabled="hBad || socialBusy">{{ $t('settings.save') }}</button>
         </form>
       </section>
       <CreatorProfileAppearanceCard />
@@ -336,10 +352,10 @@ async function remove() {
         <!-- 每類一列、站內與 Email 兩個開關；帳務類兩個都鎖定開啟 -->
         <div v-for="k in (['account', 'gifts', 'social'] as const)" :key="k" class="st-notify" role="group" :aria-labelledby="`nt-${k}`">
           <p class="st-notify-t"><span :id="`nt-${k}`">{{ $t(`settings.notify.${k}`) }}</span><small class="c-mute">{{ $t(`settings.notify.${k}Hint`) }}</small></p>
-          <label v-for="ch in (['inbox', 'email'] as const)" :key="ch" class="c-switch"><input type="checkbox" :checked="k === 'account' || user?.notification_prefs?.[`${ch}_${k}`] !== false" :aria-label="`${$t(`settings.notify.${k}`)} ${$t(`settings.notify.${ch}`)}`" :disabled="k === 'account' || nBusy" @change="setMailPref(`${ch}_${k}` as any, ($event.target as HTMLInputElement).checked)"><span>{{ $t(`settings.notify.${ch}`) }}</span></label>
+          <label v-for="ch in (['inbox', 'email'] as const)" :key="ch" class="c-switch"><input type="checkbox" :checked="k === 'account' || user?.notification_prefs?.[`${ch}_${k}`] !== false" :aria-label="`${$t(`settings.notify.${k}`)} ${$t(`settings.notify.${ch}`)}`" :disabled="k === 'account'" @change="setMailPref(`${ch}_${k}` as any, ($event.target as HTMLInputElement).checked)"><span>{{ $t(`settings.notify.${ch}`) }}</span></label>
         </div>
         <label class="c-field st-notify"><span>{{ $t('settings.notify.lang') }}</span>
-          <select :value="user?.locale" :disabled="nBusy" @change="setNotifyLang(($event.target as HTMLSelectElement).value)"><option v-for="l in notifyLangs" :key="l.code" :value="l.code">{{ l.name }}</option></select>
+          <select :value="user?.locale" @change="setNotifyLang(($event.target as HTMLSelectElement).value)"><option v-for="l in notifyLangs" :key="l.code" :value="l.code">{{ l.name }}</option></select>
           <small class="c-mute">{{ $t('settings.notify.langHint') }}</small>
         </label>
         <p v-if="nErr" class="c-err" role="alert">{{ nErr }}</p>

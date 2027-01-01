@@ -13,7 +13,7 @@ const members = ref<any[]>([]), invites = ref<any[]>([])
 const err = ref(''), busy = ref(false), copied = ref(false)
 const form = reactive({ email: '', role: 'volunteer', handle: '' })
 const link = ref('')
-const off = ref<any>(null), leaving = ref(false)
+const off = ref<any>(null), offErr = ref(''), leaving = ref(false)
 if (current.value !== id) adopt(id)
 
 async function load() {
@@ -32,7 +32,15 @@ const invite = () => run(async () => {
 })
 const cancel = (i: any) => run(async () => { await api(`/orgs/${id}/invites/${i.id}`, { method: 'DELETE' }); await load() })
 const patch = (m: any, body: any) => run(async () => { await api(`/orgs/${id}/members/${m.user_id}`, { method: 'PATCH', body }); await load() })
-const disable = () => run(async () => { await patch(off.value, { disabled: true }); off.value = null })
+// 失敗留在確認框內顯示錯誤，所以不走 run()
+async function disable() {
+  const userId = off.value.user_id
+  busy.value = true; offErr.value = ''
+  try { await api(`/orgs/${id}/members/${userId}`, { method: 'PATCH', body: { disabled: true } }) }
+  catch (e) { offErr.value = errMsg(e); busy.value = false; return }
+  off.value = null
+  await run(load)
+}
 // 離開組織：停用自己；最後一位 owner 會被 LAST_OWNER 擋下（錯誤訊息提示先轉讓）
 const leave = () => { leaving.value = false; run(async () => {
   await api(`/orgs/${id}/members/${user.value!.id}`, { method: 'PATCH', body: { disabled: true } })
@@ -56,7 +64,7 @@ async function copy() { try { await navigator.clipboard.writeText(link.value); c
             <option v-for="r in ROLES" :key="r" :value="r">{{ $t(`org.members.r.${r}`) }}</option>
           </select>
           <span v-else>{{ $t(`org.members.r.${m.role}`) }}</span>
-          <button v-if="isOwner && !m.disabled_at && m.user_id !== user?.id" type="button" class="c-btn danger" @click="off = m">{{ $t('org.members.disable') }}</button>
+          <button v-if="isOwner && !m.disabled_at && m.user_id !== user?.id" type="button" class="c-btn danger" @click="off = m; offErr = ''">{{ $t('org.members.disable') }}</button>
           <button v-if="!m.disabled_at && m.user_id === user?.id" type="button" class="c-btn danger" :disabled="busy" @click="leaving = true">{{ $t('org.members.leave') }}</button>
           <button v-if="isOwner && m.disabled_at" type="button" class="c-btn" :disabled="busy" @click="patch(m, { disabled: false })">{{ $t('org.members.enable') }}</button>
         </li>
@@ -94,7 +102,7 @@ async function copy() { try { await navigator.clipboard.writeText(link.value); c
       </section>
     </template>
 
-    <CreatorConfirm :open="!!off" :title="$t('org.members.disableTitle')" :text="$t('org.members.disableText', { name: off?.display_name })" danger :busy="busy" @close="off = null" @ok="disable" />
+    <CreatorConfirm :open="!!off" :title="$t('org.members.disableTitle')" :text="$t('org.members.disableText', { name: off?.display_name })" danger :busy="busy" :error="offErr" @close="off = null" @ok="disable" />
     <CreatorConfirm :open="leaving" :title="$t('org.members.leave')" :text="$t('org.members.leaveText')" danger :busy="busy" @close="leaving = false" @ok="leave" />
   </main>
 </template>

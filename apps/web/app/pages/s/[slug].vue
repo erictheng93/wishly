@@ -22,27 +22,34 @@ const st = ref<number | null>(error.value?.statusCode ?? null)
 const gate = ref<any>(null), checking = ref(st.value === 403)
 const restricted = ref(false)
 const hold = (c: number | null) => c === 403 && !gate.value // SSR 的 403 不是最終結果，等 client 重抓
+// viaCreds：公開清單但操作過，或已登入且有匿名項目 → 改走帶憑證路徑（不經 CDN；好友才看得到 friends 級名字），之後 reload / 即時更新都維持這條路
+const viaCreds = ref(false)
+const seen: LiveSeen = new Map() // 最近收到的即時資料
 watch([fetched, error], ([v, e]) => {
-  if (v) { data.value = v; st.value = null } else if (e) { st.value = e.statusCode as number; noteUnavailable(st.value); if ([404, 410].includes(st.value!)) data.value = null; if (st.value === 403) loadClient() }
+  if (viaCreds.value) return // 切換前就送出的公開請求晚到，不可蓋掉帶憑證的結果
+  if (v) { data.value = { ...v, items: overlayLive(v.items, seen) }; st.value = null } else if (e) { st.value = e.statusCode as number; noteUnavailable(st.value); if ([404, 410].includes(st.value!)) data.value = null; if (st.value === 403) loadClient() }
 })
 // 5xx / 連不到 → 全站繁忙橫幅。每次失敗都要通知（連續同一個狀態碼不會觸發 st 的 watcher，橫幅到期後就不再出現）
 if (st.value != null) noteUnavailable(st.value)
+let loadSeq = 0
 async function loadClient() {
+  const n = ++loadSeq
   try {
     // 受限清單 / 擁有者：帶憑證打不走 CDN 快取的路徑（公開路徑永遠只回 public 內容）
     const r = await fetchListWithCreds(apiBase, slug)
+    if (n !== loadSeq) return // 較舊的回應晚到
+    seen.clear()
     data.value = r; st.value = null; gate.value = null; restricted.value = isRestricted(r.visibility)
     startLive()
   } catch (e: any) {
+    if (n !== loadSeq) return
     st.value = e?.statusCode ?? e?.response?.status ?? 0
     noteUnavailable(st.value!)
     if (st.value === 403) { gate.value = e.data ?? {}; restricted.value = true; data.value = null }
     else if ([404, 410].includes(st.value!)) data.value = null
-  } finally { checking.value = false }
+  } finally { if (n === loadSeq) checking.value = false }
 }
 // 受限清單用帶憑證的 $fetch 更新；公開清單維持 useFetch refresh（ETag）
-// viaCreds：公開清單但已登入且有匿名項目 → 改走帶憑證路徑（好友才看得到 friends 級名字），之後 reload / 即時更新都維持這條路
-const viaCreds = ref(false)
 async function reload() {
   if (restricted.value || viaCreds.value) return loadClient()
   await refresh()
@@ -120,8 +127,8 @@ const loginTo = computed(() => me.value ? undefined : loginUrl(route.fullPath))
 const toLogin = () => navigateTo(loginUrl(route.fullPath))
 // 認捐被回 401 = session 已失效：清掉本頁與全域（ClaimSheet 的 fetchMe 會快取）的登入狀態，否則登入頁會以為還登入著而把人彈回來
 const auth = useAuth()
-function onLoginExpired() { sheetItem.value = null; me.value = null; auth.user.value = null; toLogin() }
-async function openClaim(it: any) { await meReady; if (!me.value) return toLogin(); sheetItem.value = it }
+function onLoginExpired() { sheetId.value = null; me.value = null; auth.user.value = null; toLogin() }
+async function openClaim(it: any) { await meReady; if (!me.value) return toLogin(); sheetId.value = it.id }
 const onOnline = () => { online.value = true; reload() }, onOffline = () => (online.value = false)
 // 歸因：SSR 不讀 localStorage，掛載後才有值，避免 hydration 不一致
 const viaId = ref<string>()
@@ -157,6 +164,7 @@ function startLive() {
     refresh: reload, onMode: m => (mode.value = m),
     onEvent: (type, d) => {
       if (type === 'wishlist.updated' || !d) return reload()
+      noteLive(seen, d.item_id, d)
       if (d.deleted) items.value = items.value.filter(i => i.id !== d.item_id)
       else {
         items.value = items.value.map(i => i.id === d.item_id ? mergeItemEvent(i, d) : i)
@@ -170,13 +178,22 @@ onBeforeUnmount(() => { live?.stop(); removeEventListener('online', onOnline); r
 
 
 // --- 捐助 sheet / 成功 overlay ---
-const sheetItem = ref<any>(null), done = ref<any>(null), reporting = ref(false), toast = ref('')
+const sheetId = ref<string | null>(null), done = ref<any>(null), reporting = ref(false), toast = ref('')
+// 取即時資料；品項中途被刪除時保留最後一份，讓 sheet 仍能顯示送出結果
+const sheetItem = computed<any>(prev => sheetId.value ? items.value.find(i => i.id === sheetId.value) ?? (prev?.id === sheetId.value ? prev : null) : null)
 const sheetMine = computed(() => sheetItem.value ? myClaims.value[sheetItem.value.id] ?? null : null)
+// 寫入回應 / 409 的新數字：併進卡片，並記下來避免舊副本蓋回去
+function applyLive(id: string, patch: any) {
+  noteLive(seen, id, patch)
+  items.value = items.value.map(i => i.id === id ? mergeItemEvent(i, patch) : i)
+}
+// 操作者之後改走不經 CDN 的路徑（/restricted 對 public 清單、未登入的舊訪客也可讀）
+function reloadFresh() { viaCreds.value = true; reload() }
 function onDone(r: any) {
   myClaims.value = { ...myClaims.value, [r.claim.item_id]: r.claim }
-  items.value = items.value.map(i => i.id === r.item.id ? { ...i, ...r.item, is_fully_claimed: r.item.qty_remaining <= 0, progress_percent: Math.min(100, Math.round(r.item.qty_claimed / r.item.qty_needed * 100)) } : i)
-  done.value = { ...r, title: sheetItem.value.title }
-  sheetItem.value = null; reload()
+  done.value = { ...r, title: sheetItem.value?.title }
+  applyLive(r.item.id, { ...r.item, is_fully_claimed: r.item.qty_remaining <= 0 })
+  sheetId.value = null; reloadFresh()
   useOnboarding().refresh() // 新手導覽：捐助完成，進到最後一步
 }
 // --- 點數贊助（需登入：未登入導到登入頁，登入後回到本頁）---
@@ -188,14 +205,16 @@ async function onFund(it: any) {
   fundId.value = it.id
 }
 function onFunded(r: any) {
-  items.value = items.value.map(i => i.id === r.item.id ? { ...i, ...r.item } : i)
+  // 回應沒有 display_status：清掉舊的 'open'，改由 funding_status 推導
+  applyLive(r.item.id, { ...r.item, display_status: r.item.display_status ?? null })
   funded.value = { ...r, title: fundItem.value?.title }
-  fundId.value = null; reload()
+  fundId.value = null; reloadFresh()
   useOnboarding().refresh() // 點數認捐也算完成「捐助」
 }
-async function onSwitchEdit() { await loadMine(); const it = sheetItem.value; sheetItem.value = null; await nextTick(); sheetItem.value = it }
+async function onSwitchEdit() { await loadMine(); const id = sheetId.value; sheetId.value = null; await nextTick(); sheetId.value = id }
 function onStale(rem: number) {
-  items.value = items.value.map(i => i.id === sheetItem.value?.id ? { ...i, qty_remaining: rem, is_fully_claimed: rem <= 0 } : i)
+  const it = sheetItem.value
+  if (it) applyLive(it.id, { qty_remaining: rem, qty_claimed: it.qty_needed - rem, is_fully_claimed: rem <= 0 })
   if (rem <= 0 && !sheetMine.value) toast.value = t('guest.claim.soldOut') // sheet 1.2 秒後自動關閉，結果留在頁面上
 }
 // Q9：非好友看到好友限定清單時，直接用擁有者 ID 送好友邀請（擁有者不一定有 handle / 個人頁）
@@ -287,7 +306,7 @@ function dismissHint() { setPref('ws_hint_dismissed', '1'); lineHint.value = fal
     </template>
 
     <GuestClaimSheet v-if="sheetItem" :key="sheetItem.id + (sheetMine?.id ?? '')" :item="sheetItem" :mine="sheetMine" :via="viaId" :online="online" :logged-in-name="me?.display_name" :claimers-visible="data?.claimers_visible" :surprise-locked="data?.surprise_locked"
-      @close="sheetItem = null" @done="onDone" @stale="onStale" @switch-edit="onSwitchEdit" @login="onLoginExpired" />
+      @close="sheetId = null" @done="onDone" @stale="onStale" @switch-edit="onSwitchEdit" @login="onLoginExpired" />
     <GuestFundSheet v-if="fundItem" :key="fundItem.id" :item="fundItem" :slug="slug" :via="viaId" :online="online" :logged-in-name="me?.display_name" :claimers-visible="data?.claimers_visible" :surprise-locked="data?.surprise_locked"
       @close="fundId = null" @done="onFunded" @stale="reload()" />
     <GuestDialog v-if="funded" labelledby="funded-title" @close="funded = null"><div class="g-sheet center">

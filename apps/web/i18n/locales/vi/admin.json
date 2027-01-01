@@ -281,6 +281,7 @@
       "freezeNote": "Sau khi đóng băng, người dùng không thể tài trợ thêm; các khoản tài trợ hiện có không bị ảnh hưởng.",
       "grantDone": "Đã cấp {points} điểm; {name} hiện có {balance} điểm",
       "deductDone": "Đã trừ {points} điểm; {name} hiện có {balance} điểm",
+      "checkFirst": "Lần cấp điểm trước có thể đã thành công. Hãy tìm lại để kiểm tra số dư trước khi gửi lại.",
       "insufficient": "Số dư sẽ âm sau khi trừ (số dư hiện tại {balance} điểm)",
       "frozenDone": "Ví của {name} đã bị đóng băng",
       "unfrozenDone": "Ví của {name} đã được bỏ đóng băng"

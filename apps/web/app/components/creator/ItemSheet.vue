@@ -98,7 +98,7 @@ async function save() {
 }
 </script>
 <template>
-  <CreatorSheet :open="open" :title="item ? $t('creator.itemSheet.titleEdit') : $t('creator.itemSheet.titleNew')" @close="emit('close')">
+  <CreatorSheet :open="open" :title="item ? $t('creator.itemSheet.titleEdit') : $t('creator.itemSheet.titleNew')" :busy="busy" @close="emit('close')">
     <form @submit.prevent="save">
       <label class="c-field"><span>{{ $t('creator.itemSheet.name') }}</span><input ref="nameEl" v-model="f.title" maxlength="120" :placeholder="$t('creator.itemSheet.namePh')" required></label>
       <template v-if="!support">
@@ -114,7 +114,7 @@ async function save() {
       <div class="c-field"><span>{{ $t('creator.itemSheet.mode') }}</span>
         <div class="c-seg" style="margin:0" role="radiogroup" :aria-label="$t('creator.itemSheet.mode')"><label v-for="m in [['quantity', $t('creator.itemSheet.modeQty')], ['crowdfund', $t('creator.itemSheet.modeCrowd')], ...(item && !support ? [] : [['support', $t('creator.itemSheet.modeSupport')]])]" :key="m[0]"><input v-model="f.funding_mode" type="radio" name="funding_mode" :value="m[0]" :disabled="modeLocked || (!!item && support)"><span>{{ m[1] }}</span></label></div>
         <p v-if="modeLocked" class="c-mute c-small">{{ $t('creator.itemSheet.modeLocked') }}</p>
-        <p v-if="addrHint" class="c-mute c-small">{{ $t('creator.itemSheet.errAddr') }} <button type="button" class="c-btn" @click="toAddress">{{ $t('creator.itemSheet.fillAddress') }}</button></p>
+        <p v-if="addrHint" class="c-mute c-small">{{ $t('creator.itemSheet.errAddr') }} <button type="button" class="c-btn" :disabled="busy" @click="toAddress">{{ $t('creator.itemSheet.fillAddress') }}</button></p>
       </div>
       <template v-if="support">
         <p v-if="item" class="c-mute">{{ $t('creator.itemSheet.supportTarget', { name: item.support?.target?.title ?? $t('creator.itemSheet.supportEnded') }) }}</p>
@@ -147,10 +147,10 @@ async function save() {
         </div>
       </details>
       <!-- 前置提示已有「填寫收件資訊」鈕時不重複 -->
-      <p v-if="err" ref="errEl" class="c-err" role="alert">{{ err }} <button v-if="stale" type="button" class="c-btn" @click="emit('reload')">{{ $t('creator.itemSheet.reload') }}</button><button v-if="needAddr && !addrHint" type="button" class="c-btn" @click="toAddress">{{ $t('creator.itemSheet.fillAddress') }}</button></p>
+      <p v-if="err" ref="errEl" class="c-err" role="alert">{{ err }} <button v-if="stale" type="button" class="c-btn" @click="emit('reload')">{{ $t('creator.itemSheet.reload') }}</button><button v-if="needAddr && !addrHint" type="button" class="c-btn" :disabled="busy" @click="toAddress">{{ $t('creator.itemSheet.fillAddress') }}</button></p>
       <label v-if="!item" class="c-switch"><input v-model="again" type="checkbox"><span>{{ $t('creator.itemSheet.again') }}</span></label>
       <div class="c-row">
-        <button type="button" class="c-btn c-grow" @click="emit('close')">{{ $t('creator.itemSheet.cancel') }}</button>
+        <button type="button" class="c-btn c-grow" :disabled="busy" @click="emit('close')">{{ $t('creator.itemSheet.cancel') }}</button>
         <button class="c-btn primary c-grow" :disabled="busy || upBusy || (support && !item && !supSlug)">{{ busy ? $t('creator.itemSheet.saving') : $t('creator.itemSheet.save') }}</button>
       </div>
     </form>

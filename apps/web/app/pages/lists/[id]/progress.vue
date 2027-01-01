@@ -177,14 +177,14 @@ async function setStatus(c: any, status: 'delivered' | 'cancelled') {
       </section>
       <NuxtLink v-if="!d.totals.qty_claimed && !d.totals.pledged_points && !locked" :to="`/lists/${id}/edit`" class="c-btn primary block">{{ $t('lists.progress.shareList') }}</NuxtLink>
     </template>
-    <CreatorSheet :open="!!cancelling" :title="$t('lists.progress.cancelClaim')" @close="cancelling = null">
+    <CreatorSheet :open="!!cancelling" :title="$t('lists.progress.cancelClaim')" :busy="!!busyClaim" @close="cancelling = null">
       <form v-if="cancelling" @submit.prevent="setStatus(cancelling, 'cancelled')">
         <p>{{ $t('lists.progress.cancelConfirm', { name: nameOf(cancelling) }) }}</p>
         <label class="c-field"><span>{{ $t('lists.progress.cancelReason') }}</span>
           <textarea v-model="cancelReason" name="reason" rows="3" maxlength="200" :disabled="!!busyClaim" /></label>
         <p v-if="claimErr" class="c-err" role="alert">{{ claimErr }}</p>
         <div class="c-row">
-          <button type="button" class="c-btn" @click="cancelling = null">{{ $t('lists.progress.cancelKeep') }}</button>
+          <button type="button" class="c-btn" :disabled="!!busyClaim" @click="cancelling = null">{{ $t('lists.progress.cancelKeep') }}</button>
           <button class="c-btn danger" :disabled="!!busyClaim">{{ $t('lists.progress.cancelClaim') }}</button>
         </div>
       </form>

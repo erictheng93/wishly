@@ -3,12 +3,12 @@ defineProps<{ open: boolean; title: string; text?: string; ok?: string; danger?:
 defineEmits<{ close: []; ok: [] }>()
 </script>
 <template>
-  <CreatorSheet :open="open" :title="title" @close="$emit('close')">
+  <CreatorSheet :open="open" :title="title" :busy="busy" @close="$emit('close')">
     <p v-if="text">{{ text }}</p>
     <p v-if="error" class="c-err" role="alert">{{ error }}</p>
     <slot />
     <div class="c-row">
-      <button type="button" class="c-btn c-grow" autofocus @click="$emit('close')">{{ $t('creator.confirm.cancel') }}</button>
+      <button type="button" class="c-btn c-grow" autofocus :disabled="busy" @click="$emit('close')">{{ $t('creator.confirm.cancel') }}</button>
       <button type="button" class="c-btn c-grow" :class="danger ? 'danger' : 'primary'" :disabled="busy || disabled" @click="$emit('ok')">{{ busy ? $t('creator.confirm.busy') : ok || $t('creator.confirm.ok') }}</button>
     </div>
   </CreatorSheet>

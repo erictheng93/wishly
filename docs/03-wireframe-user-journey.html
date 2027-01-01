@@ -488,21 +488,21 @@ flowchart TD
   F --> F1{"表單驗證"}
   F1 -->|"數量超限"| F2["欄位錯誤提示"]
   F2 --> F
-  F1 -->|"通過"| G["樂觀更新 qty_claimed 加 n"]
+  F1 -->|"通過"| G["顯示送出中 鎖住 sheet 不可關閉"]
   G --> H["POST /items/id/claims 帶 Idempotency-Key"]
-  H -->|"201"| J["捐助成功頁"]
-  H -->|"401 UNAUTHORIZED<br/>(登入已過期)"| U["回滾 導向 /login?redirect= 登入後回原品項"]
+  H -->|"201"| J["以回應更新卡片 捐助成功頁"]
+  H -->|"401 UNAUTHORIZED<br/>(登入已過期)"| U["解鎖 導向 /login?redirect= 登入後回原品項"]
   U --> E
-  H -->|"409 CLAIM_ALREADY_EXISTS"| CA["回滾 提示已捐助過 改開修改我的捐助"]
+  H -->|"409 CLAIM_ALREADY_EXISTS"| CA["解鎖 提示已捐助過 改開修改我的捐助"]
   CA --> CA1["PATCH /claims/id 改數量"]
-  H -->|"409 ITEM_FULLY_CLAIMED"| K["回滾樂觀更新 重抓品項"]
+  H -->|"409 ITEM_FULLY_CLAIMED"| K["解鎖 保留輸入 同步剩餘量"]
   K --> K1{"仍有剩餘?"}
   K1 -->|"是"| K2["提示剩 k 個 自動調整數量"]
   K2 --> F
   K1 -->|"否"| D1
   H -->|"429 RATE_LIMITED"| L["請稍後再試 倒數"]
   H -->|"503 READ_ONLY_MODE"| RO["系統維護中 可瀏覽但暫不能捐助"]
-  H -->|"網路錯誤或逾時"| M["回滾 顯示重試 保留輸入"]
+  H -->|"網路錯誤或逾時"| M["解鎖 顯示原因與重試 保留輸入"]
   M -->|"重試 同一個 Idempotency-Key"| H
   M -->|"離線"| M1["顯示離線橫幅 停用送出"]
   J --> N["我的捐助 /me/claims"]
@@ -530,16 +530,16 @@ flowchart TD
   I1 -->|"付款成功 webhook 入帳"| I3["輪詢 GET /wallet 直到餘額更新"]
   I3 --> D2["回到 ContributeSheet 保留點數與留言"]
   D2 --> G
-  G -->|"是"| J["樂觀更新 然後 POST /items/id/contributions 帶 Idempotency-Key"]
-  J -->|"201 pledged"| K{"pledged_points 等於 target_points?"}
+  G -->|"是"| J["顯示送出中 鎖住 sheet POST /items/id/contributions 帶 Idempotency-Key"]
+  J -->|"201 pledged"| K{"以回應更新卡片與餘額<br/>pledged_points 等於 target_points?"}
   K -->|"否"| K2["toast 已投入 x 點 還差 y 點"]
   K -->|"是"| K3["funded 已達標 等待下單"]
   J -->|"409 INSUFFICIENT_POINTS"| H
-  J -->|"409 CROWDFUND_TARGET_EXCEEDED"| L["回滾 帶入 remaining_points 讓使用者確認"]
+  J -->|"409 CROWDFUND_TARGET_EXCEEDED"| L["解鎖 帶入 remaining_points 讓使用者確認"]
   L --> E
-  J -->|"409 ITEM_FUNDED"| M["回滾 提示已達標 關閉 sheet 刷新卡片"]
-  J -->|"409 FUNDING_EXPIRED"| M2["回滾 提示募集已截止 關閉 sheet 刷新卡片"]
-  J -->|"網路錯誤"| N["回滾 保留輸入 同一個 Idempotency-Key 重試"]
+  J -->|"409 ITEM_FUNDED"| M["提示已達標 關閉 sheet 刷新卡片"]
+  J -->|"409 FUNDING_EXPIRED"| M2["提示募集已截止 關閉 sheet 刷新卡片"]
+  J -->|"網路錯誤"| N["解鎖 顯示原因 保留輸入 同一個 Idempotency-Key 重試"]
   J -->|"503 READ_ONLY_MODE"| RO["系統維護中 暫不能投點"]
   K2 --> P["撤回 DELETE /contributions/id 僅 open 可"]
   P -->|"409 CONTRIBUTION_LOCKED"| P1["已用於購買 無法撤回"]
@@ -1049,7 +1049,7 @@ flowchart TD
 <div class="spec"><div class="tw"><table><tbody>
 <tr><th>元件</th><td>BottomSheet（基底）、ClaimSheet、QtyStepper（min 1、max = 剩餘量）、TextField ×3、InlineAlert</td></tr>
 <tr><th>狀態</th><td>idle / submitting（按鈕 spinner，欄位唯讀）/ error-validation（數量超限）/ error-401（未登入或登入過期，導登入並帶 redirect）/ error-409（見右圖，stepper max 重設為最新剩餘；剩 0 則關閉 sheet 並把卡片灰掉）/ error-network（「網路不穩，再試一次」，保留輸入與同一個 Idempotency-Key）/ error-429 / offline（送出停用）。已滿品項不會開啟此 sheet。</td></tr>
-<tr><th>互動</th><td>D50：僅已登入者能開啟此 sheet（未登入的按鈕為「登入後認捐」，導 <code>/login?redirect=</code>）；不再有暱稱、聯絡方式、Email 欄位，名稱採帳號暱稱，焦點落在「確認捐助」。送出：先樂觀更新卡片 <code>qty_claimed</code>，成功後關 sheet 並導向成功頁；失敗則回滾。送出鍵於請求期間停用防連點；Idempotency-Key 在 sheet 開啟時產生（<code>crypto.randomUUID()</code>），重試沿用，成功或關閉後重產。sheet 底部保留「個資蒐集告知」連結（連到 /privacy 對應段落），<b>不強制勾選</b>。不再寄訪客確認信與恢復權杖（會員登入後 /me/claims 即可跨裝置管理）。</td></tr>
+<tr><th>互動</th><td>D50：僅已登入者能開啟此 sheet（未登入的按鈕為「登入後認捐」，導 <code>/login?redirect=</code>）；不再有暱稱、聯絡方式、Email 欄位，名稱採帳號暱稱，焦點落在「確認捐助」。送出：顯示「送出中」並鎖住 sheet（不可關閉），成功後立即以回應更新卡片、關 sheet 並導向成功頁；失敗則保留輸入並顯示原因，409 時同步剩餘量。送出鍵於請求期間停用防連點；Idempotency-Key 在 sheet 開啟時產生（<code>crypto.randomUUID()</code>），重試沿用，成功或關閉後重產。sheet 底部保留「個資蒐集告知」連結（連到 /privacy 對應段落），<b>不強制勾選</b>。不再寄訪客確認信與恢復權杖（會員登入後 /me/claims 即可跨裝置管理）。</td></tr>
 <tr><th>API</th><td>POST <code>/items/{item_id}/claims</code>（headers: <code>Idempotency-Key</code>、<code>ws_session</code> cookie 或 <code>Authorization: Bearer</code>；body: qty, note；D50 起移除 display_name、contact、email，回應不含 guest_token）。錯誤：<code>UNAUTHORIZED</code>(401，未登入，不寫入任何資料，前端導 <code>/login?redirect=</code>)、<code>ITEM_FULLY_CLAIMED</code>(409)、<code>VALIDATION_FAILED</code>、<code>RATE_LIMITED</code>、<code>WISHLIST_CLOSED</code>、<code>IDEMPOTENCY_CONFLICT</code>、<code>CLAIM_ALREADY_EXISTS</code>(409，同一使用者對同品項已有有效捐助，改用 PATCH <code>/claims/{claim_id}</code>)、<code>READ_ONLY_MODE</code>(503)</td></tr>
 </tbody></table></div></div></div>
 
@@ -1141,7 +1141,7 @@ flowchart TD
 <div class="spec"><div class="tw"><table><tbody>
 <tr><th>元件</th><td>ContributeSheet、WalletBalance、AmountChips、QtyStepper（點數版，max = remaining_points）、FundingProgress（ProgressBar）、InlineAlert、TopupSheet（餘額不足時開啟，見 5.16）</td></tr>
 <tr><th>狀態</th><td>idle / submitting / error-insufficient / error-409-exceeded（帶入 remaining_points）/ error-409-funded（<code>ITEM_FUNDED</code>：關閉 sheet、卡片改「已達標」、點數未被扣）/ error-network（保留輸入、同 Idempotency-Key）/ <code>READ_ONLY_MODE</code> / 未登入（導向 /login?redirect=）。離線：停用投入。funding_status 非 open：不開啟此 sheet。</td></tr>
-<tr><th>互動</th><td>開啟時載入 <code>GET /wallet</code> 餘額。快選點數（100 / 500 / 1,000 / 2,000）若大於剩餘，改為「剩餘 X 點」單一快選；自訂輸入大於剩餘則自動帶入 <code>remaining_points</code> 並顯示提示。餘額不足時主按鈕變「儲值」，儲值完成後回到本 sheet 並保留點數、匿名、留言。送出：先樂觀更新卡片 pledged_points 與錢包餘額，失敗則回滾。成功後若 pledged_points = target_points，顯示「你幫忙湊齊了」並進入已達標狀態。固定說明文案「點數只會用於購買此品項，受捐者無法提領」，不可省略。扣點順序由伺服器決定（贊助點數最早到期優先 → 禮物卡 → 儲值），前端只顯示說明，不讓使用者選批次；退回時回到原批次，已過期的贊助點數部分作廢。投點成功後若餘額低於自動儲值門檻，伺服器會非同步自動儲值，前端以 toast 告知「已為你自動儲值」，認捐本身不等待扣卡。</td></tr>
+<tr><th>互動</th><td>開啟時載入 <code>GET /wallet</code> 餘額。快選點數（100 / 500 / 1,000 / 2,000）若大於剩餘，改為「剩餘 X 點」單一快選；自訂輸入大於剩餘則自動帶入 <code>remaining_points</code> 並顯示提示。餘額不足時主按鈕變「儲值」，儲值完成後回到本 sheet 並保留點數、匿名、留言。送出：顯示「送出中」並鎖住 sheet（不可關閉），成功後立即以回應更新卡片 pledged_points 與錢包餘額；失敗則保留輸入並顯示原因，409 時同步剩餘點數。成功後若 pledged_points = target_points，顯示「你幫忙湊齊了」並進入已達標狀態。固定說明文案「點數只會用於購買此品項，受捐者無法提領」，不可省略。扣點順序由伺服器決定（贊助點數最早到期優先 → 禮物卡 → 儲值），前端只顯示說明，不讓使用者選批次；退回時回到原批次，已過期的贊助點數部分作廢。投點成功後若餘額低於自動儲值門檻，伺服器會非同步自動儲值，前端以 toast 告知「已為你自動儲值」，認捐本身不等待扣卡。</td></tr>
 <tr><th>API</th><td>GET <code>/wallet</code>；POST <code>/items/{item_id}/contributions</code>（需 <code>ws_session</code>、<code>Idempotency-Key</code>；body: points, message, is_anonymous）；DELETE <code>/contributions/{id}</code>（撤回，僅 open）。錯誤：<code>INSUFFICIENT_POINTS</code>、<code>CROWDFUND_TARGET_EXCEEDED</code>（附 remaining_points）、<code>ITEM_FUNDED</code>、<code>FUNDING_EXPIRED</code>、<code>CONTRIBUTION_LOCKED</code>、<code>UNAUTHORIZED</code>、<code>VALIDATION_FAILED</code>、<code>WISHLIST_CLOSED</code>、<code>READ_ONLY_MODE</code></td></tr>
 </tbody></table></div></div></div>
 
@@ -2312,24 +2312,25 @@ sequenceDiagram
 <ul>
 <li>只在 <code>onMounted</code>（client）建立 EventSource；<code>onBeforeUnmount</code> 與 <code>visibilitychange</code>（背景超過 60 秒）關閉，回前景重連並補抓。</li>
 <li>LINE in-app browser 若 SSE 不穩，退回輪詢（每 15 秒 <code>useFetch</code> refresh）；連續 3 次 SSE 錯誤即切換。</li>
-<li>收到事件使用「以 <code>updated_at</code> / version 比較，較新者覆蓋」避免舊事件蓋過樂觀狀態。</li>
+<li>收到事件使用「以 <code>updated_at</code> / version 比較，較新者覆蓋」避免舊資料蓋過較新的狀態。</li>
 </ul>
 
-<h3>7.4 樂觀更新與 409 回滾</h3>
+<h3>7.4 送出中與 409 同步</h3>
+<p>認捐 / 贊助不做樂觀更新：sheet 蓋住卡片，先加再退會誤導數量與點數。</p>
 <pre class="code">async function submitClaim(item, form, key) {
-  const snapshot = { ...item }
-  item.qty_claimed += form.qty                 // 1. 樂觀更新
+  submitting.value = true                      // 1. 顯示「送出中」，鎖住 sheet（不可關閉）
   try {
     const res = await api(`/items/${item.id}/claims`, {
       method: 'POST', body: form, headers: { 'Idempotency-Key': key } })
-    return res.claim                           // 2. 成功（D50：不再有 guest_token；401 導登入）
+    Object.assign(item, res.item)              // 2. 成功：立即以回應更新卡片（D50：401 導登入）
+    return res.claim
   } catch (e) {
-    Object.assign(item, snapshot)              // 3. 回滾
     if (e.code === 'ITEM_FULLY_CLAIMED') {
-      await refreshItem(item.id)               // 重抓剩餘量
-      throw new ConflictError(item.qty_needed - item.qty_claimed)
+      item.qty_claimed = item.qty_needed - e.remaining   // 3. 同步剩餘量
     }
-    throw e                                     // network / 429 -> UI 重試
+    throw e                                     // 保留輸入，sheet 內顯示原因
+  } finally {
+    submitting.value = false
   }
 }</pre>
 <ul>
@@ -2342,7 +2343,7 @@ sequenceDiagram
 <div class="tw"><table>
 <thead><tr><th>code</th><th>HTTP</th><th>前端行為</th></tr></thead>
 <tbody>
-<tr><td><code>ITEM_FULLY_CLAIMED</code></td><td>409</td><td>回滾、重抓、sheet 內顯示剩餘量或關閉</td></tr>
+<tr><td><code>ITEM_FULLY_CLAIMED</code></td><td>409</td><td>同步剩餘量、保留輸入，sheet 內顯示剩餘量或關閉</td></tr>
 <tr><td><code>VALIDATION_FAILED</code></td><td>422</td><td>依 <code>errors[].field</code>（若有）標在欄位，否則 InlineAlert</td></tr>
 <tr><td><code>UNAUTHORIZED</code></td><td>401</td><td>建立者頁面導向 /login?redirect=；公開頁忽略</td></tr>
 <tr><td><code>FORBIDDEN</code></td><td>403</td><td>顯示「沒有權限」頁/toast</td></tr>
@@ -2351,7 +2352,7 @@ sequenceDiagram
 <tr><td><code>CLAIM_ALREADY_EXISTS</code></td><td>409</td><td>提示「你已經捐助過這個品項」，切換為「修改我的捐助」（PATCH /claims/{claim_id}）</td></tr>
 <tr><td><code>CROWDFUND_TARGET_EXCEEDED</code> <span class="ph p2">P2</span></td><td>409</td><td>硬上限。讀取 <code>remaining_points</code>，自動帶入並提示「只剩 x 點就達標了」</td></tr>
 <tr><td><code>INSUFFICIENT_POINTS</code> <span class="ph p2">P2</span></td><td>409</td><td>顯示還差 x 點，主按鈕改為儲值，儲值後回到原 sheet</td></tr>
-<tr><td><code>ITEM_FUNDED</code> <span class="ph p2">P2</span></td><td>409</td><td>回滾、關閉 sheet、卡片改「已達標」；點數未扣</td></tr>
+<tr><td><code>ITEM_FUNDED</code> <span class="ph p2">P2</span></td><td>409</td><td>關閉 sheet、卡片改「已達標」；點數未扣</td></tr>
 <tr><td><code>CONTRIBUTION_LOCKED</code> <span class="ph p2">P2</span></td><td>409</td><td>已用於購買，或未達標選擇期已過：「這筆點數已用於購買 / 已自動退回，無法再操作」，隱藏撤回按鈕</td></tr>
 <tr><td><code>FUNDING_EXPIRED</code> <span class="ph p2">P2</span></td><td>409</td><td>對已截止品項投點：關閉 sheet、卡片改「未達標」、點數未扣</td></tr>
 <tr><td><code>REALLOCATION_NOT_ALLOWED</code> <span class="ph p2">P2</span></td><td>409</td><td>目標品項不在同清單 / 非 open / 剩餘不足：刷新候選並請使用者改選</td></tr>
@@ -2380,19 +2381,21 @@ sequenceDiagram
 </tbody></table></div>
 
 <h3>7.6 錢包與投點資料流 <span class="ph p2">P2</span></h3>
-<pre class="code">// 投點：樂觀更新品項進度與錢包餘額，四種 409 各有回滾路徑
+<pre class="code">// 投點：送出中鎖住 sheet，成功後才以回應更新品項進度與錢包餘額
 async function contribute(item, points, form, key) {
-  const snap = { item: { ...item }, balance: wallet.balance }
-  item.pledged_points += points; wallet.balance -= points   // 樂觀更新
+  submitting.value = true                      // 顯示「送出中」，sheet 不可關閉
   try {
-    return await api(`/items/${item.id}/contributions`, {
+    const res = await api(`/items/${item.id}/contributions`, {
       method: 'POST', body: { points, ...form }, headers: { 'Idempotency-Key': key } })
-  } catch (e) {
-    Object.assign(item, snap.item); wallet.balance = snap.balance   // 回滾
+    Object.assign(item, res.item); wallet.balance = res.wallet.balance
+    return res
+  } catch (e) {                                // 保留輸入，sheet 內顯示原因
     if (e.code === 'CROWDFUND_TARGET_EXCEEDED') return retryWith(e.remaining_points)
     if (e.code === 'INSUFFICIENT_POINTS') return openTopup(points - wallet.balance)
     if (e.code === 'ITEM_FUNDED') return refreshItem(item.id)   // 點數未被扣
     throw e
+  } finally {
+    submitting.value = false
   }
 }
 // 儲值：入帳以 webhook 為準，前端只輪詢 GET /wallet
@@ -2404,7 +2407,7 @@ async function waitTopup(before) {
 <li>禮物卡兌換碼只放在 URL 與 sessionStorage（登入跳轉期間暫存，兌換完成即清除），不寫入 localStorage；購買完成頁與錢包的分享連結只存在記憶體，每次由 API 取得。</li>
 <li>錢包餘額、ledger 不寫入 localStorage；登出時清空 <code>useWalletStore</code> 與 SW 的 /me/wallet 快取。</li>
 <li>投點與儲值皆帶 <code>Idempotency-Key</code>；重試沿用同一個 key。</li>
-<li>SSE 的 <code>item.updated</code> 也可能帶來他人投點造成的 pledged_points 變化，以 updated_at 較新者為準，避免蓋過尚在飛行中的樂觀狀態。</li>
+<li>SSE 的 <code>item.updated</code> 也可能帶來他人投點造成的 pledged_points 變化，以 updated_at 較新者為準，避免舊資料蓋過較新的狀態。</li>
 </ul>
 
 <h2 id="s8">8. PWA 規格</h2>
@@ -2751,7 +2754,7 @@ async function waitTopup(before) {
 <thead><tr><th>情境</th><th>設定</th><th>斷言</th></tr></thead>
 <tbody>
 <tr><td>3 次點擊內完成捐助</td><td>手機 viewport + LINE UA，已登入（D50）</td><td>點「我要送」→ 確認 → 成功頁；點擊數 ≤ 3；未登入則顯示「登入後認捐」並導登入、登入後回原品項；顯示 InstallHint 的 LINE 版（外開引導），不出現加入主畫面提示</td></tr>
-<tr><td>409 回滾</td><td>route mock 回 <code>ITEM_FULLY_CLAIMED</code>（problem+json）</td><td>樂觀更新被回滾、重抓剩餘量、sheet 顯示「只剩 n 個」；剩 0 時卡片灰掉</td></tr>
+<tr><td>409 同步</td><td>route mock 回 <code>ITEM_FULLY_CLAIMED</code>（problem+json）</td><td>送出中 sheet 鎖住；失敗後保留輸入、同步剩餘量、sheet 顯示「只剩 n 個」；剩 0 時卡片灰掉</td></tr>
 <tr><td>重複捐助</td><td>mock 回 <code>CLAIM_ALREADY_EXISTS</code></td><td>切換為「修改我的捐助」</td></tr>
 <tr><td>網路錯誤重試</td><td>第一次 abort，第二次成功</td><td>輸入保留；兩次請求的 Idempotency-Key 相同；只扣一次</td></tr>
 <tr><td>離線</td><td><code>context.setOffline(true)</code></td><td>OfflineBanner、按鈕停用、顯示快取內容；恢復連線後自動可用</td></tr>
@@ -2771,7 +2774,7 @@ async function waitTopup(before) {
 <tr><td>邀請連結</td><td>甲產生連結、乙開啟</td><td>未登入顯示「登入後成為好友」；登入後成為好友；自己開啟 SELF_INVITE；撤銷後 404；重新產生後舊連結失效</td></tr>
 <tr><td>個人頁可見度</td><td>甲有 public / friends 清單與 public / friends / private 捐助</td><td>匿名只見 public；好友多見 friends；本人全見；舊訪客捐助不出現；匿名認捐只有本人看得到</td></tr>
 <tr><td>CDN 邊界</td><td>受限清單</td><td><code>/public/wishlists/{slug}</code> 不讀 cookie（回 403 或公開內容）；<code>/restricted</code> 一律 no-store；收緊可見性後公開路徑立即 403（腳本 <code>scripts/cdn-canary.mjs</code>）</td></tr>
-<tr><td><span class="ph p2">P2-A</span> 投點流程</td><td>mock <code>INSUFFICIENT_POINTS</code>、<code>CROWDFUND_TARGET_EXCEEDED</code>、<code>ITEM_FUNDED</code>、<code>WALLET_FROZEN</code></td><td>儲值後回到原 sheet 並保留輸入；自動帶入 remaining_points；回滾餘額；凍結時停用</td></tr>
+<tr><td><span class="ph p2">P2-A</span> 投點流程</td><td>mock <code>INSUFFICIENT_POINTS</code>、<code>CROWDFUND_TARGET_EXCEEDED</code>、<code>ITEM_FUNDED</code>、<code>WALLET_FROZEN</code></td><td>儲值後回到原 sheet 並保留輸入；自動帶入 remaining_points；失敗時餘額不變；凍結時停用</td></tr>
 </tbody></table></div>
 <div class="note w">Playwright 無法模擬 LINE 爬蟲與 LINE 內建瀏覽器的真實行為；OG 預覽與 cookie / localStorage 存活率以 Spike S1、S2 的真機測試為準（14.3）。LINE UA 測試只驗證前端偵測與分支邏輯。</div>
 <p><b>每個 PR 必跑</b>：lint、typecheck、Vitest、OpenAPI 型別一致性檢查；E2E 對 PR preview URL 執行。</p>

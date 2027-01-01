@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // bottom sheet：原生 <dialog>（焦點鎖定、Esc 關閉、關閉後焦點回觸發元素由瀏覽器處理）
-const props = defineProps<{ open: boolean; title: string }>()
+const props = defineProps<{ open: boolean; title: string; busy?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const el = ref<HTMLDialogElement>()
 watch(() => props.open, (v) => {
@@ -8,9 +8,14 @@ watch(() => props.open, (v) => {
   if (v && !el.value.open) el.value.showModal()
   if (!v && el.value.open) el.value.close()
 })
+// 連按 Esc 時瀏覽器不理 preventDefault 直接關閉：送出中要開回來，否則結果與錯誤看不到
+function onClose() {
+  if (props.open && props.busy) el.value?.showModal()
+  else emit('close')
+}
 </script>
 <template>
-  <dialog ref="el" class="c-sheet" :aria-label="title" @close="emit('close')">
+  <dialog ref="el" class="c-sheet" :aria-label="title" @cancel="busy && $event.preventDefault()" @close="onClose">
     <template v-if="open">
       <h2>{{ title }}</h2>
       <slot />

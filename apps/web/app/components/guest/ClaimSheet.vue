@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import '~/assets/guest.css'
-// 捐助 / 修改捐助 bottom sheet（docs 03 §5.7）。Idempotency-Key 於開啟時產生，重試沿用。
+// 捐助 / 修改捐助 bottom sheet（docs 03 §5.7）。Idempotency-Key 於開啟時產生，重試沿用，衝突才換新。
 const props = defineProps<{ item: any, mine: any | null, online: boolean, loggedInName?: string, via?: string, claimersVisible?: boolean, surpriseLocked?: boolean }>()
 const emit = defineEmits<{ close: [], done: [r: any], stale: [remaining: number], switchEdit: [], login: [] }>()
 const { api, newKey } = useGuest()
@@ -10,7 +10,7 @@ const { t } = useI18n()
 const { fetchMe } = useAuth()
 const vis = ref<string | undefined>()
 if (props.loggedInName) fetchMe().then(u => { vis.value ??= u?.default_claim_visibility }).catch(() => { /* 取不到就讓伺服器套預設 */ })
-const key = newKey()
+let key = newKey()
 const editing = !!props.mine
 // 舊訪客捐助只能減少或取消，不能加量（後端同樣擋）；登入會員可調到剩餘上限
 const max = ref(props.loggedInName ? props.item.qty_remaining + (props.mine?.qty ?? 0) : (props.mine?.qty ?? 0))
@@ -53,14 +53,14 @@ async function submit() {
     } else if (c === 'VALIDATION_FAILED') {
       for (const x of e.data.errors ?? []) errs.value[x.pointer.slice(1)] = x.detail
       if (!Object.keys(errs.value).length) msg.value = e.detail // 欄位下已有錯誤就不在橫幅重複
-    } else if (c === 'IDEMPOTENCY_CONFLICT') msg.value = t('guest.dupRequest')
+    } else if (c === 'IDEMPOTENCY_CONFLICT') { key = newKey(); msg.value = t('guest.dupRequest') }
     else msg.value = e.detail
   } finally { busy.value = false }
 }
 </script>
 
 <template>
-  <GuestDialog labelledby="claim-title" :dirty="dirty" @close="emit('close')">
+  <GuestDialog labelledby="claim-title" :dirty="dirty" :busy="busy" @close="emit('close')">
     <form class="g-sheet" @submit.prevent="submit">
       <div class="g-item">
         <img v-if="item.image_url" class="g-thumb" :src="item.image_url" alt="">
@@ -84,7 +84,7 @@ async function submit() {
       <p v-if="!editing && visNote" class="g-mute">{{ $t(visNote) }}</p>
       <p class="g-mute">{{ $t('guest.claim.notice') }}<NuxtLink :to="localizedPath('/privacy', $i18n.locale) + '#collect'" target="_blank">{{ $t('guest.claim.privacyLink') }}</NuxtLink><span class="g-nowrap">{{ $t('guest.claim.noCheck') }}</span></p>
       <button class="g-btn" :disabled="busy || !online">{{ !online ? $t('guest.claim.offline') : busy ? $t('guest.sending') : editing ? $t('guest.claim.save') : $t('guest.claim.confirm') }}</button>
-      <button type="button" class="g-link" @click="emit('close')">{{ $t('guest.cancel') }}</button>
+      <button type="button" class="g-link" :disabled="busy" @click="emit('close')">{{ $t('guest.cancel') }}</button>
     </form>
   </GuestDialog>
 </template>

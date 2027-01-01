@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import '~/assets/console.css' // 後台台帳／KPI 樣式（.c-admin、.k-）
+import { maybeApplied } from '~/utils/errors'
 definePageMeta({ middleware: 'staff', staffRole: 'finance' })
 const { t } = useI18n()
 useHead({ title: () => t('admin.wallets.title') })
@@ -21,26 +22,32 @@ async function search(more = false) {
 watch([q, status], () => { cursor.value = null })
 onMounted(() => search())
 
-// 發點 / 扣點（二次確認；Idempotency-Key 於開啟確認時產生，失敗重試沿用）
+// 發點 / 扣點（二次確認；Idempotency-Key 按使用者保存，結果不明時關掉重開也沿用，成功或確定失敗才丟）
 const g = reactive({ points: '' as string | number, reason: '' })
-const target = ref<any>(null), gAsk = ref(false), gBusy = ref(false), gErr = ref(''), gKey = ref('')
+const target = ref<any>(null), gAsk = ref(false), gBusy = ref(false), gErr = ref('')
+// shortcut: 只存在本頁記憶體，重新整理或離開頁面就換新 key；要跨頁保留再改存 sessionStorage
+const gKeys = new Map<string, string>()
 function ask(r: any) { target.value = r; g.points = ''; g.reason = ''; gErr.value = '' }
 function confirmGrant() {
   gErr.value = grantError(g.points, g.reason)
   if (gErr.value) return
-  gKey.value = crypto.randomUUID(); gAsk.value = true
+  if (!gKeys.has(target.value.user_id)) gKeys.set(target.value.user_id, crypto.randomUUID())
+  gAsk.value = true
 }
 async function grant() {
   gBusy.value = true; gErr.value = ''
+  const row = target.value, points = Number(g.points), reason = g.reason.trim()
   try {
-    const r = await api('/admin/wallets/grants', { method: 'POST', headers: { 'Idempotency-Key': gKey.value }, body: { user_id: target.value.user_id, points: Number(g.points), reason: g.reason.trim() } })
-    Object.assign(target.value, { balance: r.wallet.balance, status: r.wallet.status ?? target.value.status, wallet_id: r.wallet.id ?? target.value.wallet_id })
-    msg.value = t(Number(g.points) > 0 ? 'admin.wallets.grantDone' : 'admin.wallets.deductDone', { points: fmtPts(Math.abs(Number(g.points))), name: target.value.display_name, balance: fmtPts(r.wallet.balance) })
+    const r = await api('/admin/wallets/grants', { method: 'POST', headers: { 'Idempotency-Key': gKeys.get(row.user_id)! }, body: { user_id: row.user_id, points, reason } })
+    gKeys.delete(row.user_id)
+    Object.assign(row, { balance: r.wallet.balance, status: r.wallet.status ?? row.status, wallet_id: r.wallet.id ?? row.wallet_id })
+    msg.value = t(points > 0 ? 'admin.wallets.grantDone' : 'admin.wallets.deductDone', { points: fmtPts(Math.abs(points)), name: row.display_name, balance: fmtPts(r.wallet.balance) })
     gAsk.value = false; target.value = null
   } catch (e: any) {
-    gErr.value = e.code === 'INSUFFICIENT_POINTS' ? t('admin.wallets.insufficient', { balance: fmtPts(e.body?.balance) }) : errMsg(e)
+    gErr.value = e.code === 'INSUFFICIENT_POINTS' ? t('admin.wallets.insufficient', { balance: fmtPts(e.body?.balance) })
+      : e.code === 'IDEMPOTENCY_CONFLICT' ? t('admin.wallets.checkFirst') : errMsg(e)
     gAsk.value = false
-    if (e.code !== 'NETWORK') gKey.value = crypto.randomUUID()
+    if (!maybeApplied(e)) gKeys.delete(row.user_id)
   } finally { gBusy.value = false }
 }
 
@@ -75,14 +82,14 @@ async function setStatus() {
     </article>
 
     <button v-if="cursor" class="c-btn block" :disabled="busy" @click="search(true)">{{ $t('admin.wallets.loadMore') }}</button>
-    <CreatorSheet :open="!!target" :title="$t('admin.wallets.grant')" @close="target = null">
+    <CreatorSheet :open="!!target" :title="$t('admin.wallets.grant')" :busy="gBusy" @close="target = null">
       <p>{{ $t('admin.wallets.target') }}<strong>{{ target?.display_name }}</strong>（{{ target?.email }}）<span class="wl-bal">{{ $t('admin.wallets.currentBalance', { balance: fmtPts(target?.balance) }) }}</span></p>
       <form @submit.prevent="confirmGrant">
         <label class="c-field"><span>{{ $t('admin.wallets.pointsLabel') }}</span><input v-model="g.points" type="number" inputmode="numeric" step="1" required></label>
         <label class="c-field"><span>{{ $t('admin.wallets.reasonLabel') }}</span><input v-model="g.reason" maxlength="200" required></label>
         <p v-if="gErr" class="c-err" role="alert">{{ gErr }}</p>
         <div class="c-row">
-          <button type="button" class="c-btn c-grow" @click="target = null">{{ $t('admin.wallets.cancel') }}</button>
+          <button type="button" class="c-btn c-grow" :disabled="gBusy" @click="target = null">{{ $t('admin.wallets.cancel') }}</button>
           <button class="c-btn primary c-grow">{{ $t('admin.wallets.next') }}</button>
         </div>
       </form>

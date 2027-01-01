@@ -281,6 +281,7 @@
       "freezeNote": "Setelah dibekukan, pengguna tidak bisa ikut patungan lagi; patungan yang sudah ada tidak terpengaruh.",
       "grantDone": "{points} poin sudah diberikan, saldo {name} sekarang {balance} poin",
       "deductDone": "{points} poin sudah dikurangi, saldo {name} sekarang {balance} poin",
+      "checkFirst": "Pemberian poin sebelumnya mungkin sudah berhasil. Cari ulang untuk memeriksa saldo sebelum mengirim lagi.",
       "insufficient": "Saldo akan menjadi negatif setelah pengurangan (saldo saat ini {balance} poin)",
       "frozenDone": "Dompet {name} sudah dibekukan",
       "unfrozenDone": "Dompet {name} sudah dicairkan"
